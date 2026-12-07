@@ -1,6 +1,6 @@
 // Offline cache for the app shell and the engine (~2 MB), so the coach opens instantly.
 // App code is network-first (updates show up right away); engine/libs are cache-first.
-const CACHE = 'coach-v8';
+const CACHE = 'coach-v9';
 const SHELL = ['./', 'index.html', 'js/app.js', 'js/engine.js', 'js/analysis.js', 'js/coach.js', 'js/chat.js', 'js/pieces.js', 'js/gamerating.js', 'js/strategy.js', 'js/study.js', 'lib/chess.js',
   'lib/chessground.min.js', 'lib/chessground.base.css', 'lib/chessground.brown.css', 'lib/chessground.cburnett.css',
   'engine/stockfish-19-lite-single.js', 'engine/stockfish-19-lite-single.wasm', 'manifest.webmanifest', 'icons/icon-180.png'];

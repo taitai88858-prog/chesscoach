@@ -643,3 +643,16 @@ export function moveBadge(m, { book = false } = {}) {
   if (m.drop < 2) return mk('excellent', 'Almost as good as the best move.');
   return mk('good');
 }
+
+// A brilliancy you missed: Stockfish's best move was a working sacrifice (it would get the !!
+// badge), you played something else, and it cost you. Same rules as the badge.
+export function missedBrilliant(m) {
+  const top = m && m.best && m.best[0];
+  if (!top || !top.uci[0] || top.uci[0] === m.uci || m.drop < 5) return null;
+  const c = new Chess(m.fenBefore);
+  let mv; try { mv = c.move({ from: top.uci[0].slice(0, 2), to: top.uci[0].slice(2, 4), promotion: top.uci[0][4] }); } catch { return null; }
+  const alt = { ...m, uci: top.uci[0], san: mv.san, fenAfter: c.fen(), drop: 0, cls: null, winAfter: top.win, missedWin: false, missedChance: false, deliveredMate: c.isCheckmate() };
+  if (alt.deliveredMate) return null;
+  const s = alt.winAfter >= 50 && alt.winBefore < 97 ? sacrifice(alt) : null;
+  return s ? { san: mv.san, uci: top.uci[0], piece: NAME[s.type], square: s.square, win: Math.round(top.win) } : null;
+}

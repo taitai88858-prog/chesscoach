@@ -84,6 +84,12 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   **📖** Book (still in the named opening), **?!** Inaccuracy, **?** Mistake, **✗** Missed
   win and **??** Blunder. The *Game* tab counts them for both players; tap a row to step
   through your moves of that kind.
+- **Brilliancies, found and missed.** When Stockfish's best move was a working sacrifice and
+  you played something else that cost you, the *Move* tab says so ("Missed brilliancy:
+  Bxh7+ was a sacrifice that works...") and the *Game* tab lists the brilliancies you
+  found and missed, with a button to each. Checked with real Stockfish on the Greek gift
+  (Bxh7+) and Légal's trap (Nxe5, offering the queen): both get !!, and playing a quiet
+  move instead is flagged as a missed brilliancy. Moves you try on the board get badges too.
 - **A board that coaches you.** Move pieces for either side and every move is judged.
   You always see **the best move and why**: what it does, what your move left loose that
   it keeps safe, what comes next, and the line. A green arrow marks the best move, and

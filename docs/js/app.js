@@ -8,7 +8,7 @@ import { analyseGame, judge, numbered, sanLine, winPct, phaseFor } from './analy
 import { explainMove, explainPosition, lessons, summary, fmtClock, PRINCIPLES, THEME_NAME, label, coachPrompt,
   nullMoveFen, evalText } from './coach.js';
 import { gameRating, formRating, ratingText } from './gamerating.js';
-import { moveBadge, BADGES, BADGE_ORDER } from './coach.js';
+import { moveBadge, BADGES, BADGE_ORDER, missedBrilliant } from './coach.js';
 import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml, piecesCardHtml, strategyHtml } from './chat.js';
 import { pieceReport } from './pieces.js';
 import { strategyReport } from './strategy.js';
@@ -476,6 +476,12 @@ function drawBadge(st) {
   el.appendChild(d);
 }
 
+// "Missed brilliancy" note for the Move tab
+function mbHtml(m) {
+  const mb = missedBrilliant(m);
+  return mb ? `<p class="mbr"><span class="nag" style="background:${BADGES.brilliant.color}">!!</span><b>Missed brilliancy:</b> ${esc(mb.san)} was a sacrifice that works. It gives up ${m.isMine === false ? 'their' : 'your'} ${esc(mb.piece)} on ${esc(mb.square)}, and Stockfish rates it the best move (${esc(mb.win)}% instead of ${esc(Math.round(m.winAfter))}%).</p>` : '';
+}
+
 const TONE = { blunder: '✗ ', mistake: '✗ ', inaccuracy: '?! ', best: '★ ', good: '✓ ' };
 function moveHtml(m, e, who, bd) {
   const p = e.principle;
@@ -485,7 +491,7 @@ function moveHtml(m, e, who, bd) {
   const facts = bx && bx.isBest ? [] : e.facts; // the best-move box already says what it does
   const head = bd ? `<span class="nag" style="background:${bd.color}">${esc(bd.sym)}</span><b>${esc(m.deliveredMate ? 'Checkmate!' : bd.label)}</b>` : `<b>${TONE[e.tone] || ''}${esc(e.verdict)}</b>`;
   return `<div class="verdict ${e.tone}"><div class="vhead">${head} · ${esc(who)} ${esc(label(m))} <span class="muted">${esc(e.swing)}</span></div>
-    ${bd && bd.why && !m.deliveredMate ? `<p><b>${esc(bd.why)}</b></p>` : ''}${facts.map((f) => `<p>${esc(f)}</p>`).join('')}
+    ${bd && bd.why && !m.deliveredMate ? `<p><b>${esc(bd.why)}</b></p>` : ''}${mbHtml(m)}${facts.map((f) => `<p>${esc(f)}</p>`).join('')}
     ${best || (e.better ? `<p><b>Better:</b> ${esc(e.better)}</p>` : '')}
     ${p ? `<div class="principle"><div class="k">Principle</div><b>${esc(p.title)}</b><p>${esc(p.rule)}</p>
       <details><summary>Why it works · how to spot it</summary><p>${esc(p.why)}</p><ol>${p.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
@@ -578,6 +584,13 @@ function finishReview(st) {
     ${BADGE_ORDER.filter((k) => cMe[k] || cOpp[k]).map((k) => `<tr><td><span class="nag" style="background:${BADGES[k].color}">${esc(BADGES[k].sym)}</span></td>
       <td><button data-badge="${k}">${esc(BADGES[k].label)}</button></td><td class="n">${cMe[k] || 0}</td><td class="n">${cOpp[k] || 0}</td></tr>`).join('')}</table>
     <p class="small muted" style="margin:4px 0 0">Tap a row to step through ${mt.spectator ? 'White' : 'your'} moves of that kind on the board.</p>`;
+  // brilliancies: the ones you found, and the ones you missed
+  const found = an.moves.filter((m, i) => m.isMine && st.badges[i].key === 'brilliant');
+  const missed = an.moves.map((m) => (m.isMine ? { m, mb: missedBrilliant(m) } : null)).filter((x) => x && x.mb);
+  const mn = (m) => `${m.moveNo}${m.color === 'white' ? '.' : '...'}`;
+  const brill = found.length || missed.length ? `<div class="brill">
+    ${found.map((m) => `<p><span class="nag" style="background:${BADGES.brilliant.color}">!!</span><b>Brilliant: ${esc(mn(m) + m.san)}!!</b> ${esc(st.badges[m.ply - 1].why)} <button class="chip primary" data-ply="${m.ply}">Show</button></p>`).join('')}
+    ${missed.map(({ m, mb }) => `<p><span class="nag" style="background:${BADGES.brilliant.color};opacity:.55">!!</span><b>Missed brilliancy at move ${esc(m.moveNo)}:</b> ${esc(mn(m) + mb.san)} (giving up your ${esc(mb.piece)}) was best; you played ${esc(m.san)}. <button class="chip primary" data-ply="${m.ply}">Show</button></p>`).join('')}</div>` : '';
   const gr = gameRating(an);
   const tiles = [['Game rating', ratingText(gr)], ['Accuracy', `${an.accuracy ?? '–'}%`], ['Errors', `${sm.counts.inaccuracy}·${sm.counts.mistake}·${sm.counts.blunder}`], ['Clock left', fmtClock(sm.endClock)]];
   const grNote = gr ? `<p class="small grnote">Engine game rating: in this game ${mt.spectator ? 'White' : 'you'} played like a <b>${esc(ratingText(gr).replace('~', ''))}</b> player${
@@ -588,7 +601,7 @@ function finishReview(st) {
   $('#results').innerHTML = `
     <p class="headline"><b>${esc(sm.headline)}</b></p>
     <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}
-    ${quality}
+    ${quality}${brill}
     <h2>Key moments</h2>
     ${ls.length ? ls.map(({ m, e }, i) => `<div class="lesson ${m.cls || ''}"><h3>${i + 1}. ${esc(e.principle ? e.principle.title : e.verdict)}</h3>
       <div class="small muted">${esc(e.verdict)} · ${esc(label(m))} · ${esc(m.phase)} · ${esc(e.swing)}</div>
