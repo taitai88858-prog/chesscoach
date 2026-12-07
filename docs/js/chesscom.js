@@ -24,7 +24,8 @@ async function get(url) {
 export function openingFromUrl(url) {
   const slug = (url || '').split('/openings/')[1];
   if (!slug) return { name: '', ply: null };
-  const toks = slug.split('-');
+  // "Indian-Game...3.e3-d5": the move list is glued to the name with "..."
+  const toks = slug.replace(/([A-Za-z])\.\.\.(\d)/g, '$1-$2').split('-');
   const first = toks.findIndex((t) => /^\d+\.(\.\.)?/.test(t));
   const name = (first < 0 ? toks : toks.slice(0, first)).join(' ').replace(/\s+/g, ' ').trim();
   let ply = null;
