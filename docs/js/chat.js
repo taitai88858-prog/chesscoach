@@ -292,6 +292,17 @@ export function chatContext(ctx, meta) {
 // For any move (yours in the game, or one you try on the board): what Stockfish wanted
 // instead, and why, all from the engine line and board facts. Perspective: the mover.
 const PIECE = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+function ease(words) { // how easy a move's purpose is to see: concrete gains score high, quiet engine ideas 0
+  const w = words.join(' ');
+  let s = 0;
+  if (/checkmate/.test(w)) s += 9;
+  if (/for free/.test(w)) s += 4; else if (/takes/.test(w)) s += 2;
+  if (/out of danger|protects/.test(w)) s += 3;
+  if (/a fork/.test(w)) s += 2;
+  if (/castles|develops|passed pawn|claims space/.test(w)) s += 2;
+  if (/gives check/.test(w)) s += 1;
+  return s;
+}
 export function bestExplain(m) {
   const best = m.best && m.best[0];
   if (!best || !best.uci.length) return null;
@@ -307,7 +318,17 @@ export function bestExplain(m) {
   const afterYours = loose(new Chess(m.fenAfter), me), afterBest = sq(d.fenAfter);
   const exposed = isBest ? [] : afterYours.filter((p) => p.square !== m.uci.slice(2, 4) && !afterBest.has(p.square)).slice(0, 2);
   const played = isBest ? null : moveDoes(m.fenBefore, m.uci, 'your');
-  return { isBest, san: d.san, text: numbered(m.fenBefore, [d.san]), win: best.win, yourWin: m.winAfter, drop: m.drop,
+  // A simpler move that is nearly as good: when the engine's top move is a quiet idea that is
+  // hard to see, and one of its other top moves does something concrete and keeps (almost) as much.
+  let easy = null;
+  if (!isBest && m.cls && ease(words) <= 1) { // only where your move was an error
+    for (const l of m.best.slice(1)) {
+      if (!l.uci.length || l.uci[0] === m.uci || best.win - l.win > 5 || l.win < m.winAfter + 5) continue;
+      const r = moveDoes(m.fenBefore, l.uci[0], 'your');
+      if (r.d && ease(r.words) >= 2) { easy = { san: r.d.san, text: numbered(m.fenBefore, [r.d.san]), win: l.win, why: r.words.slice(0, 2) }; break; }
+    }
+  }
+  return { easy, isBest, san: d.san, text: numbered(m.fenBefore, [d.san]), win: best.win, yourWin: m.winAfter, drop: m.drop,
     why, later, steps, exposed: exposed.map((p) => `your ${PIECE[p.type]} on ${p.square}`), played,
     alts: m.best.slice(1).filter((l) => l.uci[0] !== m.uci && best.win - l.win < 4).map((l) => l.san[0]),
     line: { fen: m.fenBefore, ucis: best.uci.slice(0, 8) } };
@@ -331,6 +352,7 @@ export function bestHtml(b, m) {
   if (why.length) bits.push(`<p><b>Why:</b> ${esc(why.join('; '))}.</p>`);
   else bits.push('<p><b>Why:</b> it keeps your position more solid. The difference shows only deeper in the line below.</p>');
   if (b.played && b.played.words.length && !close) bits.push(`<p class="small">Your ${esc(m.san)} ${esc(b.played.words.slice(0, 2).join(', and ').replace(/^it /, ''))}, but that wasn't the priority here.</p>`);
+  if (b.easy) bits.push(`<p class="easy"><b>Easier and nearly as good:</b> ${esc(b.easy.text)} <span class="muted">(${Math.round(b.easy.win)}% for you)</span>${b.easy.why.length ? `: it ${esc(b.easy.why.map((w) => w.replace(/^it /, '')).join(', and '))}` : ''}. ${esc(b.san)} is the engine's finer move; ${esc(b.easy.san)} is the one to look for at your level.</p>`);
   bits.push(`<ol class="walk">${b.steps.slice(0, 5).map((s) => `<li><b>${esc(s.text)}</b> <span class="muted">${esc(s.who)}</span>${s.words.length ? `: ${esc(s.words.slice(0, 2).join(', and '))}` : ''}</li>`).join('')}</ol>`);
   bits.push('<button class="chip primary" data-best="1">▶ Play the best move on the board</button>');
   return `<div class="best"><div class="k">Best move</div>${bits.join('')}</div>`;

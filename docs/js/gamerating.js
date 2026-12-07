@@ -17,7 +17,7 @@ const cpOfWin = (w) => { // inverse of the Lichess win% formula, clamped like AC
   return Math.max(-1000, Math.min(1000, Math.log((1 + x) / (1 - x)) / 0.00368208));
 };
 function side(moves, mine) {
-  const ms = moves.filter((m) => m.isMine === mine);
+  const ms = moves.filter((m) => m.isMine === mine).map((m) => (m.lichess ? { ...m, ...m.lichess } : m)); // always the Lichess scale
   if (!ms.length) return null;
   const loss = ms.map((m) => (m.cpLoss !== undefined ? m.cpLoss : Math.max(0, cpOfWin(m.winBefore) - cpOfWin(m.winAfter))));
   const n = (lo, hi) => ms.filter((m) => m.drop >= lo && m.drop < hi).length;

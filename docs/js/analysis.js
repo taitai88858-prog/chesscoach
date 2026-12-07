@@ -8,11 +8,18 @@ const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
 // centipawns clamped like Lichess's ACPL (mate counts as +/-1000)
 export const cpOf = (score) => (score.mate !== null && score.mate !== undefined ? (score.mate > 0 ? 1000 : -1000) : Math.max(-1000, Math.min(1000, score.cp)));
-export function winPct(score) { // score: {cp, mate} from the POV we care about
+// Winning chances from an engine score. k sets how quickly an advantage turns into a win:
+// LICHESS_K is the Lichess formula (used for accuracy and the game rating); a smaller k is
+// "at your level": the chances a player of a given rating actually scores from that eval.
+export const LICHESS_K = 0.00368208;
+let viewK = LICHESS_K; // what the screens show (set per review)
+export const setViewK = (k) => { viewK = k || LICHESS_K; };
+export const getViewK = () => viewK;
+export function winPct(score, k = viewK) { // score: {cp, mate} from the POV we care about
   let cp;
   if (score.mate !== null && score.mate !== undefined) cp = score.mate > 0 ? 1000 : -1000;
   else cp = Math.max(-1000, Math.min(1000, score.cp));
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  return 50 + 50 * (2 / (1 + Math.exp(-k * cp)) - 1);
 }
 const neg = (s) => ({ cp: s.cp === null ? null : -s.cp, mate: s.mate === null ? null : (s.mate === 0 ? 0.0001 : -s.mate) });
 // mate 0 = side to move is mated; from the other side that is a delivered mate (+)
@@ -157,7 +164,7 @@ export async function analyseGame(game, me, engine, { nodes = 150000, deepNodes 
     const whiteWins = fens.map((f, i) => {
       if (!infos[i] && !terminal[i]) return null;
       const s = best(i); const stmWhite = f.split(' ')[1] === 'w';
-      return Math.round(winPct(stmWhite ? s : neg(s)) * 10) / 10;
+      return Math.round(winPct(stmWhite ? s : neg(s), LICHESS_K) * 10) / 10;
     });
     const moves = [];
     const last = { w: initial, b: initial };
@@ -200,18 +207,18 @@ export async function analyseGame(game, me, engine, { nodes = 150000, deepNodes 
 // Judge one move from engine output for the position before it (MultiPV) and after it.
 // Used for every game move and for every move you try on the board.
 export function judge({ fenBefore, uci, infosBefore, infosAfter, phase, clockBefore = null, clockAfter = null,
-                        spent = null, initial = null, prev = null, ply = null, isMine = true }) {
+                        spent = null, initial = null, prev = null, ply = null, isMine = true, k = LICHESS_K }) {
   const b = new Chess(fenBefore);
   const mv = b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
   const fenAfter = b.fen();
   const terminalAfter = b.isCheckmate() ? 'mate' : b.isGameOver() ? 'draw' : null;
   const mover = fenBefore.split(' ')[1];
   const lines = (infosBefore || []).map((l) => ({ uci: l.pv.slice(0, 10), san: sanLine(fenBefore, l.pv), cp: l.cp, mate: l.mate,
-    win: Math.round(winPct(l) * 10) / 10 })).filter((l) => l.san.length);
+    win: Math.round(winPct(l, k) * 10) / 10 })).filter((l) => l.san.length);
   const sb = (infosBefore && infosBefore[0]) || { cp: 0, mate: null };
   const sa = terminalAfter === 'mate' ? { cp: null, mate: 0.0001 } : terminalAfter === 'draw' ? { cp: 0, mate: null }
     : neg((infosAfter && infosAfter[0]) || { cp: 0, mate: null });
-  const winB = winPct(sb), winA = winPct(sa);
+  const winB = winPct(sb, k), winA = winPct(sa, k);
   let drop = winB - winA;
   const isBest = !!lines[0] && lines[0].uci[0] === uci;
   const inTop = lines.find((l) => l.uci[0] === uci);
@@ -232,18 +239,18 @@ export function judge({ fenBefore, uci, infosBefore, infosAfter, phase, clockBef
     accuracy: Math.round(moveAccuracy(drop) * 10) / 10, cpLoss, clockBefore, clockAfter, spent,
     motifs: [], missedWin: false, missedChance: false, isBest, critical: false, deliveredMate: terminalAfter === 'mate',
   };
-  tagMotifs(m, sb, replyInfo, initial, prev, terminalAfter === 'mate');
+  tagMotifs(m, sb, replyInfo, initial, prev, terminalAfter === 'mate', k);
   return m;
 }
 
 export function phaseFor(fen, plyIndex) { return phaseOf(plyIndex, new Chess(fen), null); }
 
-function tagMotifs(m, bestScore, replyInfo, initial, prev, deliveredMate) {
+function tagMotifs(m, bestScore, replyInfo, initial, prev, deliveredMate, k = LICHESS_K) {
   const t = m.motifs;
   const meC = m.color[0];
   if (m.clockBefore !== null && m.clockBefore !== undefined && m.clockBefore <= Math.max(20, (initial || 0) * 0.1)) t.push('time_pressure');
   if (!deliveredMate) {
-    const bestWin = winPct(bestScore);
+    const bestWin = winPct(bestScore, k);
     const afterMate = replyInfo && replyInfo.mate !== null && replyInfo.mate < 0; // reply side is getting mated
     if (bestScore.mate !== null && bestScore.mate > 0 && bestScore.mate <= 5 && !afterMate) { t.push('missed_mate'); m.missedWin = true; }
     else if (bestWin >= 75 && m.winAfter < 60) { t.push('missed_win'); m.missedWin = true; }
@@ -286,4 +293,37 @@ function tagMotifs(m, bestScore, replyInfo, initial, prev, deliveredMate) {
   }
   if (m.phase === 'opening' && !t.length) t.push('opening_inaccuracy');
   if (!t.filter((x) => x !== 'time_pressure').length) t.push('positional');
+}
+
+// ---------------------------------------------------------------- "at your level"
+// Re-judge stored moves with another win curve (k), from the engine numbers saved on each move.
+// The Lichess-scale values stay on m.lichess (accuracy and game rating are calibrated on them).
+const r1 = (x) => Math.round(x * 10) / 10;
+export function relevelMove(m, prev, k, initial = null) {
+  if (!m || !m.best || !m.best.length) return m;
+  const base = m.lichess || { winBefore: m.winBefore, winAfter: m.winAfter, drop: m.drop, cls: m.cls };
+  const best = m.best.map((l) => ({ ...l, win: r1(winPct(l, k)) }));
+  const sb = m.best[0];
+  const sa = m.deliveredMate ? { cp: null, mate: 0.0001 } : m.reply ? neg({ cp: m.reply.cp ?? null, mate: m.reply.mate ?? null }) : { cp: 0, mate: null };
+  const winB = winPct(sb, k), winA = winPct(sa, k);
+  let drop = winB - winA;
+  const inTop = best.find((l) => l.uci[0] === m.uci);
+  if (inTop) drop = Math.min(drop, best[0].win - inTop.win);
+  drop = Math.max(0, r1(drop));
+  const n = { ...m, best, winBefore: r1(winB), winAfter: r1(winA), drop, lichess: base,
+    cls: drop >= BLUNDER ? 'blunder' : drop >= MISTAKE ? 'mistake' : drop >= INACCURACY ? 'inaccuracy' : null,
+    motifs: [], missedWin: false, missedChance: false, critical: false };
+  const replyInfo = m.reply ? { pv: m.reply.uci, cp: m.reply.cp, mate: m.reply.mate } : null;
+  tagMotifs(n, sb, replyInfo, initial, prev, !!m.deliveredMate, k);
+  return n;
+}
+const cpOfLichessWin = (w) => { const x = Math.max(-0.9999, Math.min(0.9999, (w - 50) / 50)); return Math.max(-1000, Math.min(1000, Math.log((1 + x) / (1 - x)) / LICHESS_K)); };
+export function relevel(an, k) {
+  if (!an || !an.moves || !k || Math.abs(k - LICHESS_K) < 1e-7) return an;
+  const moves = [];
+  for (const m of an.moves) moves.push(relevelMove(m, moves[moves.length - 1], k, an.initial ?? null));
+  const crit = moves.filter((m) => m.isMine && m.drop >= INACCURACY).reduce((a, m) => (!a || m.drop > a.drop ? m : a), null);
+  if (crit) crit.critical = true;
+  const whiteWins = (an.whiteWins || []).map((w) => (w === null || w === undefined ? w : r1(winPct({ cp: cpOfLichessWin(w), mate: null }, k))));
+  return { ...an, moves, whiteWins, criticalPly: crit ? crit.ply : null, levelK: k };
 }

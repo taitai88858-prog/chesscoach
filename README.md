@@ -90,6 +90,14 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   found and missed, with a button to each. Checked with real Stockfish on the Greek gift
   (Bxh7+) and Légal's trap (Nxe5, offering the queen): both get !!, and playing a quiet
   move instead is flagged as a missed brilliancy. Moves you try on the board get badges too.
+- **Judged at your level, like Chess.com's Game Review.** By default a move is judged by how much it
+  changes the winning chances a player *of your rating* really has, not a perfect engine (Settings:
+  "Judge my moves"). The curve is fitted on 6,271 analysed Lichess games: below about 1000, a +3
+  position scores clearly less often than the Lichess formula assumes, so engine nuances stop being
+  called mistakes while a hung piece still is. Chess.com ratings are converted (+300 at club level,
+  0 at the top). Accuracy and game rating stay on the Lichess scale. When your move was an error and
+  the engine's top move is a hard-to-see quiet idea, the Move tab also shows **"Easier and nearly as
+  good"**: one of its other top moves that does something concrete and keeps almost as much.
 - **Which principle you broke, and why.** For each of your moves the *Move* tab lists the
   principles it **broke** (✗), **bent** (≈: against the rule, but the engine says it cost nothing
   here) and **followed** (✓), by category: tactics, opening, king safety, piece placement,

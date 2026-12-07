@@ -4,7 +4,8 @@
 import { Chessground } from '../lib/chessground.min.js';
 import { Chess } from '../lib/chess.js';
 import { Engine } from './engine.js';
-import { analyseGame, judge, numbered, sanLine, winPct, phaseFor } from './analysis.js';
+import { analyseGame, judge, numbered, sanLine, winPct, phaseFor, relevel, relevelMove, setViewK, LICHESS_K } from './analysis.js';
+import { levelK, toLichessRating } from './level.js';
 import { explainMove, explainPosition, lessons, summary, fmtClock, PRINCIPLES, THEME_NAME, label, coachPrompt,
   nullMoveFen, evalText } from './coach.js';
 import { gameRating, formRating, ratingText } from './gamerating.js';
@@ -24,6 +25,16 @@ const LS = {
 };
 const STRENGTH = { quick: { nodes: 120000, deep: 800000, live: 500000 }, thorough: { nodes: 400000, deep: 2500000, live: 1200000 } };
 const strength = () => STRENGTH[LS.get('strength', 'quick')] || STRENGTH.quick;
+// Judge moves at the player's level (default) or by the engine standard (Lichess win%).
+const levelOn = () => LS.get('level', 'me') !== 'engine';
+const levelRating = (meta, id) => { const r = meta && meta.myRating; return r ? (String(id).startsWith('c') ? toLichessRating(r) : r) : null; };
+const kFor = (meta, id) => { const r = levelOn() && levelRating(meta, id); return r ? levelK(r) : LICHESS_K; };
+const lvCache = new Map();
+function lvAn(x) { // a saved review, judged at its player's level
+  const k = kFor(x.meta, x.id), key = `${x.id}:${x.savedAt || 0}:${k}`;
+  if (!lvCache.has(key)) lvCache.set(key, relevel(x.an, k));
+  return lvCache.get(key);
+}
 
 function toast(msg, ms = 3500) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
@@ -206,6 +217,7 @@ async function renderHome(player, src = source()) {
   for (const b of sw.querySelectorAll('[data-add]')) b.onclick = () => { $('#userChip').click(); $(b.dataset.add === 'chesscom' ? '#ccInput' : '#userInput').focus(); };
   $('#autoReview').checked = LS.get('autoReview', true);
   $('#strength').value = LS.get('strength', 'quick');
+  $('#level').value = LS.get('level', 'me');
   renderBridge();
   const mine = player.toLowerCase() === meOn(src).toLowerCase();
   $('#latest').classList.toggle('hidden', !mine);
@@ -281,11 +293,11 @@ function ago(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 6
 // Your brilliant and great moves (and missed brilliancies) in a saved review, worked out once per review.
 const starCache = new Map();
 function stars(x) {
-  const key = x.id + ':' + (x.savedAt || 0);
+  const k = kFor(x.meta, x.id), key = x.id + ':' + (x.savedAt || 0) + ':' + k;
   if (starCache.has(key)) return starCache.get(key);
   const r = { brilliant: [], great: [], missed: 0 };
   try {
-    for (const m of x.an.moves) {
+    for (const m of lvAn(x).moves) {
       if (!m.isMine) continue;
       const k = moveBadge(m, { book: !!(x.meta.openingPly && m.ply <= x.meta.openingPly) }).key;
       if (k === 'brilliant' || k === 'great') r[k].push(m);
@@ -308,7 +320,7 @@ async function renderHistory() {
     : '<li class="muted small">Reviews you run are saved here, on this phone.</li>';
   // principles that keep costing you points
   const count = {};
-  for (const x of all) for (const { e } of lessons(x.an)) if (e.principleKey) count[e.principleKey] = (count[e.principleKey] || 0) + 1;
+  for (const x of all) for (const { e } of lessons(lvAn(x))) if (e.principleKey) count[e.principleKey] = (count[e.principleKey] || 0) + 1;
   const top = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const last = all.slice(0, 10), form = formRating(last.map((x) => x.an));
   const avgOn = (cc) => { const r = last.filter((x) => x.meta.myRating && String(x.id).startsWith('c') === cc); return r.length ? Math.round(r.reduce((a, x) => a + x.meta.myRating, 0) / r.length / 10) * 10 : null; };
@@ -329,7 +341,7 @@ async function renderHistory() {
     <p class="small muted" style="margin:0">In your last ${recent.length} reviewed game${recent.length === 1 ? '' : 's'} (Lichess and Chess.com). Brilliant: a good piece sacrifice. Great: the only move that keeps your advantage.${nM ? ' A missed brilliancy is a winning sacrifice you didn\'t play: open the game to see it.' : ''}</p>
     ${shine.length ? `<p class="small" style="margin:8px 0 0">${shine.map(({ x, m, k }) => `<a href="${esc(gameHash(x.id))}@${m.ply}"><span class="nag" style="background:${BADGES[k].color}">${esc(BADGES[k].sym)}</span>${esc(m.moveNo)}${m.color === 'white' ? '.' : '...'}${esc(m.san)}</a> <span class="muted">vs ${esc(x.meta.opponent)}</span>`).join(' · ')}</p>` : ''}</div>` : '';
   let plan = '';
-  const sp = all.length >= 3 ? studyPlan(all.slice(0, 30)) : null;
+  const sp = all.length >= 3 ? studyPlan(all.slice(0, 30).map((x) => ({ ...x, an: lvAn(x) }))) : null;
   if (sp && sp.buckets.length) {
     const tac = sp.tacticalShare;
     plan = `<h2>Your study plan</h2>
@@ -368,6 +380,7 @@ async function openReview(id, player, startPly = null) {
   }
   if (st.dead) return;
   st.game = g; st.meta = meta(g, player);
+  st.k = kFor(st.meta, id); setViewK(st.k);
   if (saved && saved.an && saved.meta && saved.meta.color !== st.meta.color) saved.an = null; // reviewed from the other side
   st.orientation = st.meta.color;
   const b = new Chess(); st.fens = [b.fen()]; st.ucis = []; st.sans = [];
@@ -380,7 +393,7 @@ async function openReview(id, player, startPly = null) {
   st.ply = st.fens.length - 1;
   renderMoves(st);
   setTab('game');
-  if (saved && saved.an) { st.an = saved.an; finishReview(st); goto(startPly ?? st.ply); if (startPly !== null) setTab('move'); return; }
+  if (saved && saved.an) { st.an = relevel(saved.an, st.k); finishReview(st); goto(startPly ?? st.ply); if (startPly !== null) setTab('move'); return; }
   $('#results').innerHTML = '<p class="small muted">The game summary, key moments and your game rating appear here when the review finishes. You can already step through the moves.</p>';
   goto(st.ply);
   runAnalysis(st);
@@ -394,21 +407,22 @@ async function runAnalysis(st) {
   const t0 = Date.now(), s = strength();
   st.busy = true;
   try {
-    st.an = await analyseGame(st.game, st.meta.color, engine, {
+    st.raw = await analyseGame(st.game, st.meta.color, engine, {
       nodes: s.nodes, deepNodes: s.deep,
       onProgress: (done, total, partial, deep) => {
         if (st.dead) return;
         $('#progBar').style.width = `${Math.round((deep ? 0.85 + 0.15 * deep.deep / deep.of : 0.85 * done / total) * 100)}%`;
         $('#progText').textContent = deep ? `Double-checking your key moments (${deep.deep}/${deep.of})…` : `Analysing position ${done} of ${total}…`;
-        if (partial && done % 8 === 0) { st.partial = partial(); drawGraph(st); }
+        if (partial && done % 8 === 0) { st.partial = relevel(partial(), st.k); drawGraph(st); }
       },
     });
   } catch (e) { $('#progText').textContent = 'Analysis failed: ' + e.message; st.busy = false; keepAwake(false); return; }
   st.busy = false; keepAwake(false);
   if (st.dead) return;
+  st.an = relevel(st.raw, st.k);
   $('#prog').classList.add('hidden');
   const { pgn, ...gameLite } = st.game;
-  await db.put({ id: st.id, meta: st.meta, game: gameLite, an: st.an, savedAt: Date.now(), seconds: Math.round((Date.now() - t0) / 1000) });
+  await db.put({ id: st.id, meta: st.meta, game: gameLite, an: st.raw, savedAt: Date.now(), seconds: Math.round((Date.now() - t0) / 1000) });
   finishReview(st);
   const crit = st.an.criticalPly;
   goto(st.startPly ?? (crit || st.ply));
@@ -491,8 +505,8 @@ async function coachHere(st) {
       const before = await lines(varMove.fenBefore, 3, s.live);
       const after = await lines(varMove.fenAfter, 3, s.live);
       if (token !== st.token || R !== st) return;
-      varMove.judged = judge({ fenBefore: varMove.fenBefore, uci: varMove.uci, infosBefore: before, infosAfter: after,
-        phase: phaseFor(varMove.fenBefore, st.ply + st.variation.length), isMine: true });
+      varMove.judged = relevelMove(judge({ fenBefore: varMove.fenBefore, uci: varMove.uci, infosBefore: before, infosAfter: after,
+        phase: phaseFor(varMove.fenBefore, st.ply + st.variation.length), isMine: true }), null, st.k, st.an ? st.an.initial : null);
     }
     const cloud = +fen.split(' ')[5] <= 15 ? await cloudLines(fen) : null;
     const here = cloud ? cloud.lines : await lines(fen, 3, s.live);
@@ -711,11 +725,13 @@ function finishReview(st) {
   const acc = st.game.accuracies, oc = mt.color === 'white' ? 'black' : 'white';
   const ccAcc = acc && acc[mt.color] !== undefined ? `<p class="small">Chess.com's own Game Review: ${esc(Math.round(acc[mt.color] * 10) / 10)}% accuracy for ${mt.spectator ? 'White' : 'you'}, ${esc(Math.round(acc[oc] * 10) / 10)}% for ${esc(mt.spectator ? 'Black' : mt.opponent)} <span class="muted">(Chess.com uses its own accuracy formula, so the two numbers won't match)</span>.</p>` : '';
   const scale = st.game.source === 'chesscom' && gr ? '<p class="small muted">The game rating is on the Lichess scale. At club level Lichess ratings usually run higher than Chess.com ratings, so compare it with care.</p>' : '';
+  const lr = st.k !== LICHESS_K ? levelRating(mt, st.id) : null;
+  const levelNote = lr ? `<p class="small muted">Moves judged <b>at ${mt.spectator ? 'this player\'s' : 'your'} level</b>: by the winning chances players rated about ${esc(Math.round(lr / 50) * 50)} on Lichess really have from each position${String(st.id).startsWith('c') ? ` (Chess.com ${esc(mt.myRating)} is about Lichess ${esc(Math.round(lr / 50) * 50)})` : ''}, like Chess.com's Game Review. Switch to the engine standard in Settings.</p>` : '';
   const phaseRows = ['opening', 'middlegame', 'endgame'].filter((p) => sm.phases[p]).map((p) => { const x = sm.phases[p];
     return `<tr><td>${p}</td><td class="n">${x.moves}</td><td class="n">${Math.round(x.spent)}s</td><td class="n">${x.errors}</td></tr>`; }).join('');
   $('#results').innerHTML = `
     <p class="headline"><b>${esc(sm.headline)}</b></p>
-    <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}${scale}${ccAcc}
+    <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}${scale}${ccAcc}${levelNote}
     ${quality}${brill}${brokeHtml}
     <h2>Key moments</h2>
     ${ls.length ? ls.map(({ m, e }, i) => `<div class="lesson ${m.cls || ''}"><h3>${i + 1}. ${esc(e.principle ? e.principle.title : e.verdict)}</h3>
@@ -855,6 +871,7 @@ function bindUI() {
   $('#moreGames').onclick = () => gamesState && renderGames(gamesState.player, true, gamesState.src);
   $('#autoReview').onchange = (e) => LS.set('autoReview', e.target.checked);
   $('#strength').onchange = (e) => LS.set('strength', e.target.value);
+  $('#level').onchange = (e) => { LS.set('level', e.target.value); lvCache.clear(); renderHistory(); };
   $('#bFirst').onclick = () => goto(0);
   $('#bPrev').onclick = () => { if (!R) return; if (R.variation.length) { R.queue.unshift(R.variation.pop().uci); if (!R.variation.length) R.queue = []; refresh(R); } else goto(R.ply - 1); };
   $('#bNext').onclick = () => { if (!R) return; if (R.variation.length) { if (R.queue.length) pushMove(R, R.queue.shift(), true); } else goto(R.ply + 1); };
