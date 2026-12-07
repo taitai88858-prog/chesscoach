@@ -162,6 +162,12 @@ def cmd_check(a) -> None:
         sys.exit(f"Illegal: {e}")
 
 
+def cmd_serve(a) -> None:
+    _log(a.verbose)
+    from coach import server
+    server.serve(host=a.host, port=a.port, origin=a.origin, depth=a.depth)
+
+
 def cmd_sql(a) -> None:
     con = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -208,6 +214,12 @@ def main() -> None:
     ck.add_argument("--depth", type=int, default=22)
     ck.add_argument("--multipv", type=int, default=3)
     ck.set_defaults(f=cmd_check)
+    sv = s.add_parser("serve", help="let the phone app ask Claude Code on this computer (see README)")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--host", default="127.0.0.1", help="default: only this computer (use tailscale serve)")
+    sv.add_argument("--origin", default="*", help="allowed web origin, e.g. https://you.github.io")
+    sv.add_argument("--depth", type=int, default=18, help="Stockfish depth for fresh lines")
+    sv.set_defaults(f=cmd_serve)
     q = s.add_parser("sql", help="read-only SQL against the database")
     q.add_argument("query")
     q.set_defaults(f=cmd_sql)
@@ -215,7 +227,7 @@ def main() -> None:
         f=lambda a: print(service.install()))
     s.add_parser("uninstall-service").set_defaults(f=lambda a: print(service.uninstall()))
     a = p.parse_args()
-    if a.cmd not in ("setup", "check", "sql") and not config.USERNAME:
+    if a.cmd not in ("setup", "check", "sql", "serve") and not config.USERNAME:
         sys.exit("No Lichess username yet: run `python3 coach.py setup` first.")
     a.f(a)
 

@@ -102,6 +102,19 @@ details{margin-top:6px}details summary{cursor:pointer;color:var(--accent);font-s
 details ol,details ul{margin:6px 0;padding-left:20px}
 .ask{margin-top:8px;background:var(--bg);border:1px solid var(--line)}
 .headline{margin:14px 0 0;font-size:16px}
+/* coach chat */
+.chat .log{display:flex;flex-direction:column;gap:8px;margin:6px 0}
+.chat .q{align-self:flex-end;background:var(--accent);color:var(--accent-ink);padding:8px 12px;border-radius:16px 16px 4px 16px;max-width:85%;font-size:15px}
+.chat .a{align-self:flex-start;background:var(--card);padding:8px 12px;border-radius:16px 16px 16px 4px;max-width:100%;font-size:15px}
+.chat .a p{margin:6px 0}.chat .a ol,.chat .a ul{margin:6px 0;padding-left:20px}
+.chat .a li{margin:4px 0}
+.chat .by{font-size:12px;color:var(--muted);margin-top:4px}
+.chat .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chat .chips .chip{background:var(--bg);border:1px solid var(--line)}
+.chat .a .chip{margin-top:6px}
+.chat .askrow{margin-top:10px}
+.saved{margin-top:20px}.saved summary{font-size:16px}
+code{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));background:#1d1b19;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;max-width:90vw}
 cg-board square.last-move{background-color:rgba(155,199,0,.41)}
 @media (prefers-reduced-motion:reduce){.evalbar .fill,.progress>div{transition:none}}
@@ -123,15 +136,25 @@ cg-board square.last-move{background-color:rgba(155,199,0,.41)}
   <section id="home" class="hidden">
     <div id="latest" class="card stack"><p class="muted" style="margin:0">Checking your latest game…</p></div>
     <form id="linkForm" class="row" style="margin-top:4px"><input id="linkInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a Lichess game link" aria-label="Lichess game link"><button style="flex:none">Review</button></form>
-    <h2>Your reviews</h2>
-    <ul id="history" class="list"></ul>
+    <div class="row" style="justify-content:space-between;align-items:baseline"><h2 id="gamesTitle" style="flex:none">Your games</h2><a id="playerBack" href="#" class="small hidden" style="flex:none">Back to my games</a></div>
+    <ul id="games" class="list"></ul>
+    <button id="moreGames" class="chip hidden" style="margin-top:10px">Load older games</button>
+    <form id="playerForm" class="row" style="margin-top:14px"><input id="playerInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Another player's username" aria-label="Look at another player's games"><button style="flex:none">See games</button></form>
     <div id="patterns"></div>
+    <details class="saved"><summary>Saved reviews on this phone <span id="savedCount"></span></summary><ul id="history" class="list"></ul></details>
     <h2>Settings</h2>
     <div class="card stack small">
       <label class="row" style="justify-content:space-between"><span>Start the review automatically when a game finishes</span><input id="autoReview" type="checkbox" style="flex:none;width:24px;height:24px"></label>
       <label class="row" style="justify-content:space-between"><span>Analysis strength</span>
         <select id="strength" style="flex:none;font-size:16px;padding:8px;border-radius:10px"><option value="quick">Quick (~1 min)</option><option value="thorough">Thorough (~3 min)</option></select></label>
       <p class="muted" style="margin:0">Keep this app open while a review runs: iPhone pauses pages in the background.</p>
+    </div>
+    <div class="card stack small">
+      <h3>Claude on your computer (optional)</h3>
+      <p class="muted" style="margin:0">The coach's questions work without it. Connect your own computer to also type any question; Claude Code answers there with your own subscription, no API key. Setup: “Coach chat” in the README.</p>
+      <form id="bridgeForm" class="stack"><input id="bridgeUrlIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://your-computer.ts.net" aria-label="Coach server address">
+        <input id="bridgeTokenIn" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pairing code" aria-label="Pairing code"><button class="primary">Connect</button></form>
+      <div id="bridgeOn" class="row hidden"><span>Connected: <b id="bridgeUrl"></b></span><button id="bridgeOff" class="chip" style="flex:none">Disconnect</button></div>
     </div>
   </section>
 
@@ -146,6 +169,7 @@ cg-board square.last-move{background-color:rgba(155,199,0,.41)}
     </div>
     <div id="explore" class="explore hidden"><span id="exploreText">Exploring</span><button id="bBack" class="chip primary">Back to game</button></div>
     <div id="engine" class="engine"></div>
+    <div id="chat" class="chat"></div>
     <div id="prog" class="hidden"><div class="progress"><div id="progBar"></div></div><p id="progText" class="small muted" style="margin:0"></p></div>
     <div id="results"></div>
   </section>

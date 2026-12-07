@@ -74,15 +74,51 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   for example: "✗ Blunder: your opponent answers Bxa8, taking your rook for free. Better:
   Rd8, it moves your rook out of danger." Every position gets a "What's going on" panel
   covering who's better and why, the opponent's threats, loose pieces, and the plan.
-- **Ask the coach.** This button opens the Claude app with the position and the verified
-  engine data filled in, so you can talk it through. It uses your normal Claude plan
-  and only when you tap it. No API key is needed.
+- **Ask the coach, in the app.** Under the board, tap a question such as *Why is Kd2
+  bad?*, *What should I have played?*, *What does my opponent want?*, *What are my
+  options?* or *Show me the best line*. The answer appears right there, and
+  **▶ Play this line on the board** steps through it move by move. Below the game summary
+  you can also ask *What went wrong?*, *What should I practise?* and *How was my clock?*
+- **Any game, anyone's games.** *Your games* lists your recent Lichess games: tap one to
+  review it, and *Load older games* goes further back. Type another player's username to
+  browse their games, or paste any game link.
 - **Your data stays on the phone.** Your username, reviews and history are stored only
   there.
 
-Everything the phone app says is computed from the board and from Stockfish. It doesn't
-use a language model, so it can't invent lines. **Keep the app open while a review runs**:
+Apart from the optional Claude answers, everything the phone app says is computed from the
+board and from Stockfish. That part doesn't use a language model, so it can't invent lines. **Keep the app open while a review runs**:
 iOS pauses web pages in the background.
+
+### Coach chat: free-text questions to Claude (optional, no API key)
+
+The question buttons need nothing extra. If you also want to type your own questions
+("why not castle here?") and have Claude answer inside the app, let the app talk to
+**Claude Code on your own computer**. Claude Code runs on your own subscription, so no API
+key is needed:
+
+```bash
+python3 coach.py serve            # prints a pairing code; keep it running
+tailscale serve --bg 8765         # private HTTPS address on your tailnet
+```
+
+Install [Tailscale](https://tailscale.com) on the computer and on your iPhone, signed in to
+the same account. `tailscale serve` prints an address like
+`https://my-mac.tail1234.ts.net`. In the app, open Settings → *Claude on your computer*,
+enter that address and the pairing code, and tap Connect. A text box then appears under
+the board.
+
+- **How it works.** Each question goes to `claude -p` on your computer, along with the
+  position, your colour and the Stockfish lines. A fresh depth-18 Stockfish check also
+  runs there.
+- **Answers are checked.** Every move Claude names is checked against the Stockfish lines
+  and for legality. Unverified sentences are re-asked, or removed if they still fail.
+- **Cost and limits.** Each question uses your Claude plan like any Claude Code prompt.
+  It only works while the computer is awake and `serve` is running.
+- **Keep it private.** It is for you only. Don't share the address or the code. Anthropic
+  doesn't allow offering your Claude subscription to other people through an app.
+
+Why not call Claude straight from the web page? Without an API key, a website has no
+sanctioned way to use your Claude plan. Your own Claude Code is the supported route.
 
 **Publish it.** In a public GitHub repo, go to Settings → Pages → Deploy from a branch,
 and choose `main` and `/docs`. Then open `https://<you>.github.io/<repo>/` in Safari and

@@ -289,15 +289,15 @@ def _extract_json(text: str) -> dict:
     return json.loads(text[start:end + 1])
 
 
-def _run_claude(prompt: str) -> str:
+def _run_claude(prompt: str, system_prompt: str = SYSTEM_PROMPT) -> str:
     exe = config.claude_path()
     if not exe:
         raise FileNotFoundError("claude CLI not found")
     base = [exe, "-p", "--output-format", "json"]
     if config.CLAUDE_MODEL:
         base += ["--model", config.CLAUDE_MODEL]
-    attempts = [base + ["--tools", "", "--no-session-persistence", "--system-prompt", SYSTEM_PROMPT],
-                base + ["--append-system-prompt", SYSTEM_PROMPT]]  # older CLIs
+    attempts = [base + ["--tools", "", "--no-session-persistence", "--system-prompt", system_prompt],
+                base + ["--append-system-prompt", system_prompt]]  # older CLIs
     last_err = ""
     for cmd in attempts:
         p = subprocess.run(cmd, input=prompt, capture_output=True, text=True,

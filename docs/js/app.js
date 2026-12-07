@@ -7,6 +7,7 @@ import { Engine } from './engine.js';
 import { analyseGame, judge, numbered, sanLine, winPct, phaseFor } from './analysis.js';
 import { explainMove, explainPosition, lessons, summary, fmtClock, PRINCIPLES, THEME_NAME, label, coachPrompt,
   nullMoveFen, evalText } from './coach.js';
+import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext } from './chat.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -53,14 +54,33 @@ async function lichess(path) {
   }
   return null;
 }
+// A player's recent games (NDJSON: one game per line)
+async function lichessGames(name, { max = 15, until } = {}) {
+  const q = `max=${max}&${GAME_Q}&moves=true${until ? `&until=${until}` : ''}`;
+  for (const path of [`/api/games/user/${encodeURIComponent(name)}?${q}`, `/games/export/${encodeURIComponent(name)}?${q}`]) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let r;
+      try { r = await fetch(API + path, { headers: { Accept: 'application/x-ndjson' } }); } catch { break; }
+      if (r.status === 429) { toast('Lichess asked us to slow down. Retrying in a minute.'); await sleep(61000); continue; }
+      if (!r.ok) break;
+      const txt = await r.text();
+      try { return txt.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)); } catch { break; }
+    }
+  }
+  return null;
+}
+const gameCache = new Map(); // id -> game JSON fetched in a list (saves a request when you open it)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const finished = (g) => g && !['created', 'started'].includes(g.status);
 
 function meta(g, user) {
-  const me = user.toLowerCase();
-  const color = ((g.players.white.user || {}).id || '').toLowerCase() === me ? 'white' : 'black';
+  const me = (user || '').toLowerCase();
+  const pid = (c) => ((g.players[c].user || {}).id || '').toLowerCase();
+  const color = pid('white') === me ? 'white' : pid('black') === me ? 'black' : 'white';
+  const spectator = pid('white') !== me && pid('black') !== me;
+  const name = (p) => (p.user && p.user.name) || (p.aiLevel ? `Stockfish level ${p.aiLevel}` : 'Anonymous');
   const mine = g.players[color], opp = g.players[color === 'white' ? 'black' : 'white'];
-  return { id: g.id, color, opponent: (opp.user && opp.user.name) || (opp.aiLevel ? `Stockfish level ${opp.aiLevel}` : 'Anonymous'),
+  return { id: g.id, color, spectator, player: spectator ? name(g.players.white) : name(mine), opponent: name(opp),
     oppRating: opp.rating, myRating: mine.rating, ratingDiff: mine.ratingDiff,
     result: !g.winner ? 'draw' : g.winner === color ? 'win' : 'loss', status: g.status, speed: g.speed,
     tc: g.clock ? `${Math.round(g.clock.initial / 60)}+${g.clock.increment}` : 'correspondence',
@@ -98,19 +118,54 @@ function show(id) { for (const s of ['#setup', '#home', '#review']) $(s).classLi
 async function route() {
   $('#userChip').textContent = user() || 'Set username';
   if (!user()) { show('#setup'); $('#userInput').focus(); return; }
-  const m = location.hash.match(/^#g-([A-Za-z0-9]{8})$/);
-  if (m) { show('#review'); openReview(m[1]); } else { show('#home'); stopReview(); renderHome(); }
+  const h = decodeURIComponent(location.hash);
+  const m = h.match(/^#g-([A-Za-z0-9]{8})(?:\/([A-Za-z0-9_-]{2,30}))?$/);
+  if (m) { clearTimeout(pollTimer); show('#review'); openReview(m[1], m[2] || user()); return; }
+  const p = h.match(/^#p-([A-Za-z0-9_-]{2,30})$/);
+  show('#home'); stopReview(); renderHome(p ? p[1] : user());
 }
 window.addEventListener('hashchange', route);
 
 // ---------------------------------------------------------------- home
 let pollTimer = null;
-async function renderHome() {
+async function renderHome(player) {
   clearTimeout(pollTimer);
   $('#autoReview').checked = LS.get('autoReview', true);
   $('#strength').value = LS.get('strength', 'quick');
+  renderBridge();
+  const mine = player.toLowerCase() === user().toLowerCase();
+  $('#latest').classList.toggle('hidden', !mine);
+  $('#gamesTitle').textContent = mine ? 'Your games' : `${player}'s games`;
+  $('#playerBack').classList.toggle('hidden', mine);
   renderHistory();
-  checkLatest();
+  renderGames(player);
+  if (mine) checkLatest();
+}
+
+let gamesState = null;
+async function renderGames(player, more = false) {
+  if (!more || !gamesState || gamesState.player !== player) gamesState = { player, games: [], done: false };
+  const st = gamesState, el = $('#games');
+  if (!more) el.innerHTML = '<li class="muted small">Loading games from Lichess…</li>';
+  $('#moreGames').classList.add('hidden');
+  const last = st.games[st.games.length - 1];
+  const got = await lichessGames(player, { max: 15, until: last ? (last.createdAt - 1) : undefined });
+  if (gamesState !== st) return;
+  if (!got) { el.innerHTML = `<li class="muted small">Couldn't load ${esc(player)}'s games from Lichess. Paste a game link above instead.</li>`; return; }
+  const fresh = got.filter((g) => g.moves);
+  st.games.push(...fresh);
+  st.done = got.length < 15;
+  for (const g of fresh) if (finished(g)) gameCache.set(g.id, g);
+  const saved = new Map((await db.all()).filter((x) => x.an).map((x) => [x.id, x]));
+  if (gamesState !== st) return;
+  el.innerHTML = st.games.length ? st.games.map((g) => {
+    const mt = meta(g, player), sv = saved.get(g.id), live = !finished(g);
+    const href = `#g-${g.id}${player.toLowerCase() === user().toLowerCase() ? '' : '/' + encodeURIComponent(player)}`;
+    return `<li><a href="${live ? `https://lichess.org/${esc(g.id)}` : esc(href)}"><span class="res ${mt.result}">${live ? 'Playing' : esc(cap(mt.result))}</span> ${esc(mt.color === 'white' ? '♔' : '♚')} vs ${esc(mt.opponent)} <span class="muted">(${esc(mt.oppRating ?? '?')})</span>
+      <div class="muted small">${esc(mt.opening || 'Unknown opening')} · ${esc(mt.tc)} · ${esc(ago(mt.playedAt))}</div></a>
+      <span class="small ${sv ? '' : 'muted'}">${sv ? `${esc(sv.an.accuracy ?? '–')}%` : live ? '' : 'Review'}</span></li>`;
+  }).join('') : `<li class="muted small">No games found for ${esc(player)}.</li>`;
+  $('#moreGames').classList.toggle('hidden', st.done || !st.games.length);
 }
 
 async function checkLatest() {
@@ -122,7 +177,7 @@ async function checkLatest() {
   const mt = meta(g, user());
   if (!finished(g)) {
     box.innerHTML = `<h3>Game in progress vs ${esc(mt.opponent)}</h3><p class="muted small" style="margin:0">Keep this open: the review starts the moment your game ends.</p>`;
-    pollTimer = setTimeout(checkLatest, 5000);
+    if (!$('#home').classList.contains('hidden')) pollTimer = setTimeout(checkLatest, 5000);
     return;
   }
   const saved = await db.get(g.id);
@@ -139,8 +194,11 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function ago(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(ms).toLocaleDateString(); }
 
 async function renderHistory() {
-  const all = (await db.all()).filter((x) => x.an).sort((a, b) => b.meta.playedAt - a.meta.playedAt);
-  $('#history').innerHTML = all.length ? all.slice(0, 30).map((x) => `<li><a href="#g-${esc(x.id)}"><span class="res ${x.meta.result}">${esc(cap(x.meta.result))}</span> vs ${esc(x.meta.opponent)}
+  const everything = (await db.all()).filter((x) => x.an).sort((a, b) => b.meta.playedAt - a.meta.playedAt);
+  const isMine = (x) => !x.meta.spectator && (!x.meta.player || x.meta.player.toLowerCase() === user().toLowerCase());
+  const all = everything.filter(isMine);
+  $('#savedCount').textContent = everything.length ? `(${everything.length})` : '';
+  $('#history').innerHTML = everything.length ? everything.slice(0, 40).map((x) => `<li><a href="#g-${esc(x.id)}${x.meta.spectator || (x.meta.player && x.meta.player.toLowerCase() !== user().toLowerCase()) ? '/' + encodeURIComponent(x.meta.player || '') : ''}"><span class="res ${x.meta.result}">${esc(cap(x.meta.result))}</span> ${isMine(x) ? '' : esc(x.meta.player || '') + ' '}vs ${esc(x.meta.opponent)}
     <div class="muted small">${esc(x.meta.opening || '')} · ${esc(new Date(x.meta.playedAt).toLocaleDateString())}</div></a><span class="small">${esc(x.an.accuracy ?? '–')}%</span></li>`).join('')
     : '<li class="muted small">Reviews you run are saved here, on this phone.</li>';
   // principles that keep costing you points
@@ -158,25 +216,27 @@ async function renderHistory() {
 let R = null;
 function stopReview() { if (R) { R.dead = true; R = null; } keepAwake(false); }
 
-async function openReview(id) {
-  if (R && R.id === id) return;
+async function openReview(id, player) {
+  if (R && R.id === id && R.player === player) return;
   stopReview();
-  const st = R = { id, dead: false, ply: 0, variation: [], token: 0, orientation: 'white' };
+  const st = R = { id, player, dead: false, ply: 0, variation: [], queue: [], token: 0, orientation: 'white', chat: [] };
   $('#ghead').innerHTML = '<p class="muted">Loading game…</p>';
   $('#results').innerHTML = ''; $('#engine').innerHTML = '';
   const saved = await db.get(id);
-  let g = saved && saved.game;
+  let g = (saved && saved.game) || gameCache.get(id);
   if (!g) {
     try { g = await lichess(`/game/export/${id}?${GAME_Q}`); } catch (e) { $('#ghead').innerHTML = `<p>${esc(e.message)}</p>`; return; }
     if (!g) { $('#ghead').innerHTML = '<p>Game not found on Lichess.</p>'; return; }
   }
   if (st.dead) return;
-  st.game = g; st.meta = meta(g, user());
+  st.game = g; st.meta = meta(g, player);
+  if (saved && saved.an && saved.meta && saved.meta.color !== st.meta.color) saved.an = null; // reviewed from the other side
   st.orientation = st.meta.color;
   const b = new Chess(); st.fens = [b.fen()]; st.ucis = []; st.sans = [];
   for (const san of (g.moves || '').split(' ').filter(Boolean)) { const m = b.move(san); st.ucis.push(m.from + m.to + (m.promotion || '')); st.sans.push(m.san); st.fens.push(b.fen()); }
   const mt = st.meta;
-  $('#ghead').innerHTML = `<div><span class="res ${mt.result}">${esc(cap(mt.result))}</span> as ${esc(mt.color)} vs ${esc(mt.opponent)} (${esc(mt.oppRating ?? '?')})</div>
+  $('#ghead').innerHTML = `<div>${mt.spectator ? `${esc(mt.player)} vs ${esc(mt.opponent)} · <span class="muted">coaching White's side</span>`
+    : `${player.toLowerCase() !== user().toLowerCase() ? esc(mt.player) + ': ' : ''}<span class="res ${mt.result}">${esc(cap(mt.result))}</span> as ${esc(mt.color)} vs ${esc(mt.opponent)} (${esc(mt.oppRating ?? '?')})`}</div>
     <div class="muted small">${esc(mt.opening)} · ${esc(mt.tc)} · <a href="https://lichess.org/${esc(id)}${mt.color === 'black' ? '/black' : ''}">Lichess</a></div>`;
   initBoard(st);
   st.ply = st.fens.length - 1;
@@ -237,7 +297,7 @@ function curFen(st) { return st.variation.length ? st.variation[st.variation.len
 
 function goto(ply) {
   const st = R; if (!st) return;
-  st.variation = [];
+  st.variation = []; st.queue = [];
   st.ply = Math.max(0, Math.min(st.fens.length - 1, ply));
   refresh(st);
 }
@@ -249,7 +309,8 @@ function refresh(st) {
   st.cg.set({ fen, turnColor: turnColor(fen), check: c.inCheck(), lastMove: last ? [last.slice(0, 2), last.slice(2, 4)] : undefined,
     movable: { color: turnColor(fen), dests: dests(fen) } });
   $('#explore').classList.toggle('hidden', !st.variation.length);
-  if (st.variation.length) $('#exploreText').textContent = 'Exploring: ' + numbered(st.fens[st.ply], st.variation.map((v) => v.san));
+  if (st.variation.length) $('#exploreText').textContent = 'Exploring: ' + numbered(st.fens[st.ply], st.variation.map((v) => v.san)) +
+    (st.queue.length ? ` (▶ for the next move, ${st.queue.length} left)` : '');
   highlightMove(st);
   drawGraph(st);
   coachHere(st);
@@ -263,6 +324,8 @@ async function coachHere(st) {
   const varMove = st.variation.length ? st.variation[st.variation.length - 1] : null;
   // 1) immediate: stored analysis for game moves
   let moveCard = '';
+  const key = fen + '|' + st.variation.length;
+  if (st.chatKey !== key) { st.chatKey = key; st.chat = []; $('#chat').innerHTML = ''; }
   if (gameMove) moveCard = moveHtml(gameMove, explainMove(gameMove), gameMove.isMine ? 'Your move' : 'Their move');
   shapes(st, gameMove);
   if (st.busy) {
@@ -287,8 +350,9 @@ async function coachHere(st) {
     if (pos.whiteWin !== undefined) $('#evalbar .fill').style.height = `${pos.whiteWin}%`;
     const vm = varMove && varMove.judged;
     if (vm) shapes(st, vm);
-    $('#engine').innerHTML = (vm ? moveHtml(vm, explainMove(vm), 'You tried') : moveCard) + positionHtml(pos, here, fen);
-    bindAsk(st, fen, vm || gameMove, pos, here);
+    $('#engine').innerHTML = (vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried') : moveCard) + positionHtml(pos, here, fen);
+    st.ctx = { fen, me: st.meta.color[0], here, threat, pos, m: vm || gameMove, rating: st.meta.myRating };
+    renderChat(st);
   } catch (e) { if (token === st.token) $('#engine').insertAdjacentHTML('beforeend', `<p class="small">Engine error: ${esc(e.message)}</p>`); }
 }
 
@@ -306,6 +370,7 @@ function userMove(st, orig, dest) {
   const piece = c.get(orig);
   const promo = piece && piece.type === 'p' && (dest[1] === '8' || dest[1] === '1') ? 'q' : undefined;
   let mv; try { mv = c.move({ from: orig, to: dest, promotion: promo }); } catch { refresh(st); return; }
+  st.queue = [];
   st.variation.push({ uci: orig + dest + (promo || ''), san: mv.san, fenBefore: fen, fenAfter: c.fen() });
   refresh(st);
 }
@@ -320,8 +385,7 @@ function moveHtml(m, e, who) {
     ${p ? `<div class="principle"><div class="k">Principle</div><b>${esc(p.title)}</b><p>${esc(p.rule)}</p>
       <details><summary>Why it works · how to spot it</summary><p>${esc(p.why)}</p><ol>${p.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       <p><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></details></div>` : ''}
-    ${e.clock ? `<p class="small">${esc(e.clock)}</p>` : ''}
-    <button class="chip ask" data-ask="move">Ask the coach about this move</button></div>`;
+    ${e.clock ? `<p class="small">${esc(e.clock)}</p>` : ''}</div>`;
 }
 
 function positionHtml(pos, here, fen) {
@@ -331,26 +395,71 @@ function positionHtml(pos, here, fen) {
     ${pos.threats.map((t) => (/threatens|in check/.test(t) ? `<div class="threat"><p>⚠ ${esc(t)}</p></div>` : `<p>💡 ${esc(t)}</p>`)).join('')}
     ${pos.plan ? `<p><b>Plan:</b> ${esc(pos.plan)}</p>` : ''}
     ${pos.principle ? `<p class="small"><b>Principle:</b> ${esc(pos.principle.title.replace(/[.?!]?$/, (x) => x || '.'))} ${esc(pos.principle.rule)}</p>` : ''}
-    <details><summary>Why (material, kings, pawns, loose pieces)</summary><ul>${[...pos.why, ...pos.loose].map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${ln}</details>
-    <button class="chip ask" data-ask="pos">Ask the coach about this position</button></div>`;
+    <details><summary>Why (material, kings, pawns, loose pieces)</summary><ul>${[...pos.why, ...pos.loose].map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${ln}</details></div>`;
 }
 
-function bindAsk(st, fen, m, pos, here) {
-  for (const b of document.querySelectorAll('#engine .ask')) {
-    b.onclick = async () => {
-      const lns = here.slice(0, 3).map((l) => `${evalText(l, fen.split(' ')[1])} ${numbered(fen, sanLine(fen, l.pv, 8))}`);
-      const isMove = b.dataset.ask === 'move' && m;
-      const prompt = coachPrompt({ fen: isMove ? m.fenBefore : fen, rating: st.meta.myRating, moveText: isMove ? label(m) : '',
-        explanation: isMove ? explainMove(m) : null, position: isMove ? null : pos, lines: isMove ? [] : lns,
-        question: isMove ? 'Why is my move bad (or good), what principle does it break, and how would a strong player think here?'
-          : 'Explain this position to me: who is better and why, what each side wants, and what principle I should follow here.' });
-      try { await navigator.clipboard.writeText(prompt); } catch { /* ignore */ }
-      toast('Opening Claude. The question is also copied: paste it if it doesn\'t appear.', 5000);
-      const a = document.createElement('a');
-      a.href = 'https://claude.ai/new?q=' + encodeURIComponent(prompt); a.target = '_blank'; a.rel = 'noopener';
-      document.body.appendChild(a); a.click(); a.remove();
-    };
+// ---------------------------------------------------------------- coach chat (in the app)
+function renderChat(st) {
+  const ctx = st.ctx; if (!ctx) return;
+  const asked = new Set(st.chat.map((c) => c.id));
+  const qs = questions(ctx).filter((q) => !asked.has(q.id));
+  const b = bridge.get();
+  $('#chat').innerHTML = `<div class="k">Ask the coach</div>
+    <div class="log">${st.chat.map((c, i) => `<div class="q">${esc(c.q)}</div><div class="a" data-i="${i}">${c.html}${c.by ? `<div class="by">${esc(c.by)}</div>` : ''}</div>`).join('')}</div>
+    <div class="chips">${qs.map((q) => `<button class="chip" data-q="${q.id}">${esc(q.text)}</button>`).join('')}</div>
+    ${b ? `<form class="row askrow"><input type="text" placeholder="Ask Claude anything about this position" aria-label="Your question" enterkeyhint="send"><button class="primary" style="flex:none">Ask</button></form>`
+      : '<p class="small muted" style="margin:8px 0 0">Answers come from Stockfish on this phone. Want free-text questions? See “Claude on your computer” in Settings.</p>'}`;
+  for (const btn of $('#chat').querySelectorAll('[data-q]')) btn.onclick = () => {
+    const q = qs.find((x) => x.id === btn.dataset.q);
+    const a = answer(q.id, ctx);
+    st.chat.push({ id: q.id, q: q.text, html: a.html, lines: a.lines });
+    renderChat(st);
+    $('#chat .log').lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  for (const el of $('#chat').querySelectorAll('.a')) {
+    const c = st.chat[+el.dataset.i];
+    for (const pb of el.querySelectorAll('[data-line]')) pb.onclick = () => playLine(st, c.lines[+pb.dataset.line]);
   }
+  const f = $('#chat form');
+  if (f) f.onsubmit = (ev) => { ev.preventDefault(); const v = f.querySelector('input').value.trim(); if (v) askClaude(st, v); };
+}
+
+async function askClaude(st, question) {
+  const ctx = st.ctx, m = ctx.m, fen = ctx.fen;
+  const context = chatContext(ctx, st.meta);
+  const entry = { id: 'free' + st.chat.length, q: question, html: '<p class="muted">Claude is thinking on your computer… (10-60 s)</p>', lines: [] };
+  st.chat.push(entry); renderChat(st);
+  const key = st.chatKey;
+  const known = [ctx.here.map((l) => sanLine(fen, l.pv, 10))];
+  if (m) known.push([m.best.map((l) => l.san), m.reply ? [m.reply.san] : []].flat());
+  try {
+    const r = await bridge.ask({ question, context, fen, fenBefore: m ? m.fenBefore : null, lines: known.flat().filter((x) => x && x.length),
+      history: st.chat.filter((c) => c.id.startsWith('free') && c !== entry && c.text).slice(-3).map((c) => ({ q: c.q, a: c.text })) });
+    entry.text = r.answer; entry.html = textHtml(r.answer);
+    entry.by = r.removed ? `Claude, on your computer. ${r.removed} unverified sentence(s) removed.` : 'Claude, on your computer. Moves checked against Stockfish lines.';
+  } catch (e) {
+    entry.html = `<p>Couldn't reach your coach server: ${esc(e.name === 'AbortError' ? 'it took too long' : e.message)}.</p><p class="small muted">Is your computer on, with <code>python3 coach.py serve</code> running?</p>`;
+  }
+  if (st.chatKey === key && R === st) renderChat(st);
+}
+
+// Play an engine line out on the board, one move at a time (▶ steps through it).
+function playLine(st, line) {
+  if (!line || !line.ucis.length) return;
+  if (curFen(st) !== line.fen) {
+    if (st.variation.length && st.variation[st.variation.length - 1].fenBefore === line.fen) st.variation.pop();
+    else if (!st.variation.length && st.ply > 0 && st.fens[st.ply - 1] === line.fen) st.ply--;
+    else { toast('That line starts from another position.'); return; }
+  }
+  st.queue = line.ucis.slice(1);
+  pushMove(st, line.ucis[0], true);
+  $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function pushMove(st, uci, fromLine) {
+  const fen = curFen(st), c = new Chess(fen);
+  let mv; try { mv = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch { st.queue = []; return; }
+  st.variation.push({ uci, san: mv.san, fenBefore: fen, fenAfter: c.fen(), fromLine });
+  refresh(st);
 }
 
 // ---------------------------------------------------------------- results
@@ -377,20 +486,31 @@ function finishReview(st) {
     <table><tr><th>Phase</th><th class="n">Moves</th><th class="n">Time</th><th class="n">Errors</th></tr>${phaseRows}</table>
     ${mt.opening ? `<h2>Opening</h2><p class="small">${esc(mt.opening)} (${esc(mt.eco)}). The named line ends after ${esc(Math.ceil((mt.openingPly || 0) / 2))} moves; from there you were on your own.</p>` : ''}
     <p class="small muted">${esc(an.depthNote || '')}. Every line shown comes from Stockfish on this phone.</p>
-    <button class="chip" id="askGame">Ask the coach about this game</button>`;
+    <div id="gameChat" class="chat"></div>`;
   for (const b of document.querySelectorAll('#results [data-ply]')) b.onclick = () => { goto(+b.dataset.ply); $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-  $('#askGame').onclick = async () => {
-    const txt = [`You are my chess coach (Lichess rating about ${mt.myRating}). Here is the engine review of my game (${mt.result} as ${mt.color}, ${mt.opening}).`,
-      'Only mention moves that appear below. Explain the principles I keep breaking and give me 2-3 habits to practise.', '', sm.headline,
-      ...ls.map(({ m, e }) => `- ${label(m)} (${e.verdict}, ${e.swing}): ${e.facts.join(' ')} ${e.better} Principle: ${e.principle ? e.principle.title : ''}. Engine line: ${e.bestLine}`),
-      `Clock: finished with ${fmtClock(sm.endClock)}; ${sm.timePressureErrors} errors under time pressure.`].join('\n');
-    try { await navigator.clipboard.writeText(txt); } catch { /* ignore */ }
-    toast('Opening Claude. The question is also copied.', 4000);
-    const a = document.createElement('a'); a.href = 'https://claude.ai/new?q=' + encodeURIComponent(txt); a.target = '_blank'; a.rel = 'noopener';
-    document.body.appendChild(a); a.click(); a.remove();
-  };
+  st.gameChat = [];
+  renderGameChat(st, { ls, sm, mt });
   renderMoves(st);
   drawGraph(st);
+}
+
+function renderGameChat(st, data) {
+  const el = $('#gameChat'); if (!el) return;
+  const asked = new Set(st.gameChat.map((c) => c.id));
+  el.innerHTML = `<h2>Ask the coach about this game</h2><div class="log">${st.gameChat.map((c) => `<div class="q">${esc(c.q)}</div><div class="a">${c.html}</div>`).join('')}</div>
+    <div class="chips">${gameQuestions().filter((q) => !asked.has(q.id)).map((q) => `<button class="chip" data-gq="${q.id}">${esc(q.text)}</button>`).join('')}</div>`;
+  for (const b of el.querySelectorAll('[data-gq]')) b.onclick = async () => {
+    const q = gameQuestions().find((x) => x.id === b.dataset.gq);
+    st.gameChat.push({ id: q.id, q: q.text, html: gameAnswer(q.id, { ...data, history: await patternCounts() }) });
+    renderGameChat(st, data);
+  };
+  for (const b of el.querySelectorAll('[data-ply]')) b.onclick = () => { goto(+b.dataset.ply); $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+}
+async function patternCounts() {
+  const all = (await db.all()).filter((x) => x.an && !x.meta.spectator && (!x.meta.player || x.meta.player.toLowerCase() === user().toLowerCase()));
+  const count = {};
+  for (const x of all.slice(0, 30)) for (const { e } of lessons(x.an)) if (e.principleKey) count[e.principleKey] = (count[e.principleKey] || 0) + 1;
+  return Object.entries(count).sort((a, b) => b[1] - a[1]);
 }
 
 function renderMoves(st) {
@@ -441,16 +561,34 @@ function drawGraph(st) {
 }
 new ResizeObserver(() => { if (R) drawGraph(R); }).observe(document.body);
 
+// ---------------------------------------------------------------- Claude on your own computer (optional)
+function renderBridge() {
+  const b = bridge.get();
+  $('#bridgeOn').classList.toggle('hidden', !b);
+  $('#bridgeForm').classList.toggle('hidden', !!b);
+  if (b) $('#bridgeUrl').textContent = b.url;
+}
+
 // ---------------------------------------------------------------- controls & setup
 function bindUI() {
   $('#setupForm').onsubmit = (e) => { e.preventDefault(); const v = $('#userInput').value.trim(); if (!/^[A-Za-z0-9_-]{2,30}$/.test(v)) { toast('That doesn\'t look like a Lichess username.'); return; } LS.set('user', v); route(); };
   $('#userChip').onclick = () => { $('#userInput').value = user(); show('#setup'); };
   $('#linkForm').onsubmit = (e) => { e.preventDefault(); const m = $('#linkInput').value.trim().match(/(?:lichess\.org\/)?([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:\/(?:white|black))?\/?(?:#\d+)?$/); if (m) location.hash = '#g-' + m[1]; else toast('Paste a lichess.org game link.'); };
+  $('#bridgeForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const url = $('#bridgeUrlIn').value.trim(), token = $('#bridgeTokenIn').value.trim();
+    if (!/^https:\/\//.test(url)) { toast('The address must start with https:// (see the README).'); return; }
+    try { await bridge.ping(url, token); bridge.set({ url, token }); toast('Connected to Claude on your computer.'); renderBridge(); }
+    catch (err) { toast('Could not connect: ' + (err.message === 'Load failed' || err.message === 'Failed to fetch' ? 'computer not reachable' : err.message), 6000); }
+  };
+  $('#bridgeOff').onclick = () => { bridge.set(null); renderBridge(); };
+  $('#playerForm').onsubmit = (e) => { e.preventDefault(); const v = $('#playerInput').value.trim(); if (!/^[A-Za-z0-9_-]{2,30}$/.test(v)) { toast('That doesn\'t look like a Lichess username.'); return; } $('#playerInput').value = ''; location.hash = '#p-' + v; };
+  $('#moreGames').onclick = () => gamesState && renderGames(gamesState.player, true);
   $('#autoReview').onchange = (e) => LS.set('autoReview', e.target.checked);
   $('#strength').onchange = (e) => LS.set('strength', e.target.value);
   $('#bFirst').onclick = () => goto(0);
-  $('#bPrev').onclick = () => { if (!R) return; if (R.variation.length) { R.variation.pop(); refresh(R); } else goto(R.ply - 1); };
-  $('#bNext').onclick = () => R && !R.variation.length && goto(R.ply + 1);
+  $('#bPrev').onclick = () => { if (!R) return; if (R.variation.length) { R.queue.unshift(R.variation.pop().uci); if (!R.variation.length) R.queue = []; refresh(R); } else goto(R.ply - 1); };
+  $('#bNext').onclick = () => { if (!R) return; if (R.variation.length) { if (R.queue.length) pushMove(R, R.queue.shift(), true); } else goto(R.ply + 1); };
   $('#bLast').onclick = () => R && goto(R.fens.length - 1);
   $('#bFlip').onclick = () => { if (!R) return; R.orientation = R.orientation === 'white' ? 'black' : 'white'; R.cg.set({ orientation: R.orientation }); $('#evalbar').classList.toggle('flipped', R.orientation === 'black'); };
   $('#bBack').onclick = () => R && goto(R.ply);

@@ -225,7 +225,7 @@ export function evalText(line, stm) { // line score is from side-to-move POV
 }
 
 // What does a move *do*? Plain words from board facts.
-function moveDoes(fen, uci, own = 'your') {
+export function moveDoes(fen, uci, own = 'your') {
   const d = describe(fen, uci);
   if (!d) return { d: null, words: [] };
   const b = new Chess(fen), a = new Chess(d.fenAfter), w = [];
