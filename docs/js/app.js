@@ -166,7 +166,23 @@ function setTab(t) {
 }
 const MOVE_PANELS = ['#tMove', '#tPos', '#tPieces'];
 const setPanels = (move, pos, pieces) => { for (const [id, h] of [['#tMove', move], ['#tPos', pos], ['#tPieces', pieces]]) if (h !== undefined) $(id).innerHTML = h; };
+// iPhone: never leave the page zoomed or shifted sideways (it hides half the board).
+const fitView = (() => {
+  const vv = window.visualViewport, meta = document.querySelector('meta[name=viewport]');
+  if (!vv || !meta) return () => {};
+  const base = meta.content;
+  let t = null;
+  const unshift = () => { if (vv.scale <= 1.01 && (window.scrollX || vv.offsetLeft)) window.scrollTo(0, window.scrollY); };
+  for (const ev of ['resize', 'scroll']) vv.addEventListener(ev, () => { clearTimeout(t); t = setTimeout(unshift, 200); });
+  return () => { // snap back to 100%
+    if (Math.abs(vv.scale - 1) < 0.01 && !window.scrollX && !vv.offsetLeft) return;
+    meta.content = base + ', user-scalable=no';
+    setTimeout(() => { meta.content = base; window.scrollTo(0, window.scrollY); }, 80);
+  };
+})();
+
 async function route() {
+  fitView();
   $('#userChip').textContent = [user(), ccUser()].filter(Boolean).join(' · ') || 'Set username';
   if (!user() && !ccUser()) { show('#setup'); $('#userInput').focus(); return; }
   const h = decodeURIComponent(location.hash);
