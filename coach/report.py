@@ -14,7 +14,7 @@ try:  # python-chess >= 1.11 moved Arrow to chess.pgn
 except ImportError:  # pragma: no cover
     from chess.svg import Arrow  # type: ignore
 
-from . import config
+from . import config, gamerating
 from .coaching import MOTIF_TEXT, PUZZLE_THEMES
 
 E = html.escape
@@ -68,6 +68,11 @@ details summary{cursor:pointer;color:var(--text-secondary)}
 ul.puzzles{padding-left:18px}
 .note{font-size:.85rem;color:var(--text-secondary)}
 """
+
+def _gr(moves, analysis) -> str:
+    g = gamerating.game_rating(moves, analysis.get("accuracy_me"), analysis.get("accuracy_opp"))
+    return f"{gamerating.rating_text(g)} (one game: &plusmn;{g['err']})" if g else "-"
+
 
 CLASS_LABEL = {"inaccuracy": "Inaccuracy", "mistake": "Mistake", "blunder": "Blunder"}
 
@@ -194,6 +199,7 @@ def game_report(meta: dict, analysis: dict, opening: dict, coaching: dict, histo
             f"<p class='headline'>{E(coaching.get('headline', ''))}</p>")
     tiles = "<div class='tiles'>" + "".join(
         f"<div class='tile'><div class='v'>{v}</div><div class='k'>{E(k)}</div></div>" for k, v in [
+            ("Game rating (engine estimate)", _gr(moves, analysis)),
             ("Your accuracy", f"{analysis['accuracy_me']}%"),
             ("Opponent accuracy", f"{analysis['accuracy_opp']}%"),
             ("Inaccuracies / mistakes / blunders", f"{cnt['inaccuracy']} / {cnt['mistake']} / {cnt['blunder']}"),

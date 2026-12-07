@@ -72,7 +72,9 @@ JSON object, no prose before or after, with this shape:
 Coaching rules:
 - Pick the 2 or 3 MOST INSTRUCTIVE moments from the candidates, never more. Prefer
   moments that teach a transferable habit, and the critical moment. Ignore tiny edges.
-- Explain ideas and plans, not move lists. "Best was X" alone is useless; say what the
+- Explain ideas and plans, not move lists. Teach piece placement too: which piece was
+  badly placed (knight on the rim, bad bishop, passive rook, king in the centre) and where
+  it belonged (outposts, open files, long diagonals), and the plan the pawn structure called for. "Best was X" alone is useless; say what the
   position needed and what the student overlooked.
 - Adapt to the student's rating (given). Under ~1200: blunder-check habits, loose pieces,
   checks/captures/threats, development and king safety. 1200-1800: tactics in context,

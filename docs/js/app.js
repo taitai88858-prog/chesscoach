@@ -7,7 +7,9 @@ import { Engine } from './engine.js';
 import { analyseGame, judge, numbered, sanLine, winPct, phaseFor } from './analysis.js';
 import { explainMove, explainPosition, lessons, summary, fmtClock, PRINCIPLES, THEME_NAME, label, coachPrompt,
   nullMoveFen, evalText } from './coach.js';
-import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml } from './chat.js';
+import { gameRating, formRating, ratingText } from './gamerating.js';
+import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml, piecesCardHtml } from './chat.js';
+import { pieceReport } from './pieces.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -163,7 +165,7 @@ async function renderGames(player, more = false) {
     const href = `#g-${g.id}${player.toLowerCase() === user().toLowerCase() ? '' : '/' + encodeURIComponent(player)}`;
     return `<li><a href="${live ? `https://lichess.org/${esc(g.id)}` : esc(href)}"><span class="res ${mt.result}">${live ? 'Playing' : esc(cap(mt.result))}</span> ${esc(mt.color === 'white' ? '♔' : '♚')} vs ${esc(mt.opponent)} <span class="muted">(${esc(mt.oppRating ?? '?')})</span>
       <div class="muted small">${esc(mt.opening || 'Unknown opening')} · ${esc(mt.tc)} · ${esc(ago(mt.playedAt))}</div></a>
-      <span class="small ${sv ? '' : 'muted'}">${sv ? `${esc(sv.an.accuracy ?? '–')}%` : live ? '' : 'Review'}</span></li>`;
+      <span class="small ${sv ? '' : 'muted'}" style="text-align:right">${sv ? `${esc(sv.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(sv.an)))}</span>` : live ? '' : 'Review'}</span></li>`;
   }).join('') : `<li class="muted small">No games found for ${esc(player)}.</li>`;
   $('#moreGames').classList.toggle('hidden', st.done || !st.games.length);
 }
@@ -199,17 +201,24 @@ async function renderHistory() {
   const all = everything.filter(isMine);
   $('#savedCount').textContent = everything.length ? `(${everything.length})` : '';
   $('#history').innerHTML = everything.length ? everything.slice(0, 40).map((x) => `<li><a href="#g-${esc(x.id)}${x.meta.spectator || (x.meta.player && x.meta.player.toLowerCase() !== user().toLowerCase()) ? '/' + encodeURIComponent(x.meta.player || '') : ''}"><span class="res ${x.meta.result}">${esc(cap(x.meta.result))}</span> ${isMine(x) ? '' : esc(x.meta.player || '') + ' '}vs ${esc(x.meta.opponent)}
-    <div class="muted small">${esc(x.meta.opening || '')} · ${esc(new Date(x.meta.playedAt).toLocaleDateString())}</div></a><span class="small">${esc(x.an.accuracy ?? '–')}%</span></li>`).join('')
+    <div class="muted small">${esc(x.meta.opening || '')} · ${esc(new Date(x.meta.playedAt).toLocaleDateString())}</div></a><span class="small" style="text-align:right">${esc(x.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(x.an)))}</span></span></li>`).join('')
     : '<li class="muted small">Reviews you run are saved here, on this phone.</li>';
   // principles that keep costing you points
   const count = {};
   for (const x of all) for (const { e } of lessons(x.an)) if (e.principleKey) count[e.principleKey] = (count[e.principleKey] || 0) + 1;
   const top = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  $('#patterns').innerHTML = top.length ? `<h2>Principles to work on</h2>` + top.map(([k, n]) => {
+  const last = all.slice(0, 10), form = formRating(last.map((x) => x.an));
+  const rated = last.filter((x) => x.meta.myRating);
+  const avgR = rated.length ? Math.round(rated.reduce((a, x) => a + x.meta.myRating, 0) / rated.length / 10) * 10 : null;
+  const trend = form ? `<div class="card"><h3>Your form rating: ${esc(ratingText(form))}</h3>
+    <p style="margin:0">In a typical game of your last ${form.games} reviews (the median, so one fluke game doesn't skew it), you played like a <b>${esc(ratingText(form).replace('~', ''))}</b> player, usually accurate to about ±${form.err}${avgR ? `. Your Lichess rating in those games: about ${avgR}` : ''}.</p>
+    <p class="small muted" style="margin:8px 0 0">Game by game: ${last.map((x) => esc(ratingText(gameRating(x.an)))).join(' · ')}</p></div>`
+    : all.length ? `<p class="small muted">Review ${5 - Math.min(4, all.length)} more of your games to see your form rating: the engine's estimate of the level you play at.</p>` : '';
+  $('#patterns').innerHTML = trend + (top.length ? `<h2>Principles to work on</h2>` : '') + top.map(([k, n]) => {
     const p = PRINCIPLES[k];
     return `<div class="card"><h3>${esc(p.title)}</h3><p class="small muted" style="margin:0 0 6px">Key lesson in ${n} of your last ${Math.min(all.length, 30)} games</p>
       <p style="margin:0">${esc(p.rule)}</p><p class="small" style="margin:8px 0 0"><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></div>`;
-  }).join('') : '';
+  }).join('');
 }
 
 // ---------------------------------------------------------------- review
@@ -236,7 +245,7 @@ async function openReview(id, player) {
   for (const san of (g.moves || '').split(' ').filter(Boolean)) { const m = b.move(san); st.ucis.push(m.from + m.to + (m.promotion || '')); st.sans.push(m.san); st.fens.push(b.fen()); }
   const mt = st.meta;
   $('#ghead').innerHTML = `<div>${mt.spectator ? `${esc(mt.player)} vs ${esc(mt.opponent)} · <span class="muted">coaching White's side</span>`
-    : `${player.toLowerCase() !== user().toLowerCase() ? esc(mt.player) + ': ' : ''}<span class="res ${mt.result}">${esc(cap(mt.result))}</span> as ${esc(mt.color)} vs ${esc(mt.opponent)} (${esc(mt.oppRating ?? '?')})`}</div>
+    : `${player.toLowerCase() !== user().toLowerCase() ? esc(mt.player) + ': ' : ''}<span class="res ${mt.result}">${esc(cap(mt.result))}</span> as ${esc(mt.color)} (${esc(mt.myRating ?? '?')}${mt.ratingDiff ? `, <span class="${mt.ratingDiff > 0 ? 'up' : 'down'}">${mt.ratingDiff > 0 ? '+' : '−'}${Math.abs(mt.ratingDiff)}</span>` : ''}) vs ${esc(mt.opponent)} (${esc(mt.oppRating ?? '?')})`}</div>
     <div class="muted small">${esc(mt.opening)} · ${esc(mt.tc)} · <a href="https://lichess.org/${esc(id)}${mt.color === 'black' ? '/black' : ''}">Lichess</a></div>`;
   initBoard(st);
   st.ply = st.fens.length - 1;
@@ -352,9 +361,11 @@ async function coachHere(st) {
     if (pos.whiteWin !== undefined) $('#evalbar .fill').style.height = `${pos.whiteWin}%`;
     const vm = varMove && varMove.judged;
     if (vm) shapes(st, vm);
-    $('#engine').innerHTML = (vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried') : moveCard) + positionHtml(pos, here, fen);
+    let pr = null;
+    try { pr = pieceReport(fen, st.meta.color[0], here[0] && here[0].pv, here.map((l) => l.pv[0])); } catch (err) { console.warn('pieces', err); }
+    $('#engine').innerHTML = (vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried') : moveCard) + positionHtml(pos, here, fen) + piecesCardHtml(pr);
     bindBest(vm || gameMove);
-    st.ctx = { fen, me: st.meta.color[0], here, threat, pos, m: vm || gameMove, rating: st.meta.myRating };
+    st.ctx = { fen, me: st.meta.color[0], here, threat, pos, pr, m: vm || gameMove, rating: st.meta.myRating };
     renderChat(st);
   } catch (e) { if (token === st.token) $('#engine').insertAdjacentHTML('beforeend', `<p class="small">Engine error: ${esc(e.message)}</p>`); }
 }
@@ -472,14 +483,18 @@ function pushMove(st, uci, fromLine) {
 function finishReview(st) {
   const an = st.an, mt = st.meta, sm = summary(an, mt), ls = lessons(an);
   st.lessons = ls;
-  const tiles = [['Accuracy', `${an.accuracy ?? '–'}%`], ['Errors', `${sm.counts.inaccuracy}·${sm.counts.mistake}·${sm.counts.blunder}`], ['Clock left', fmtClock(sm.endClock)]];
+  const gr = gameRating(an);
+  const tiles = [['Game rating', ratingText(gr)], ['Accuracy', `${an.accuracy ?? '–'}%`], ['Errors', `${sm.counts.inaccuracy}·${sm.counts.mistake}·${sm.counts.blunder}`], ['Clock left', fmtClock(sm.endClock)]];
+  const grNote = gr ? `<p class="small grnote">Engine game rating: in this game ${mt.spectator ? 'White' : 'you'} played like a <b>${esc(ratingText(gr).replace('~', ''))}</b> player${
+    mt.myRating && !mt.spectator ? ` (your rating: ${esc(mt.myRating)})` : ''}, based on ${esc(gr.acc)}% accuracy, an average loss of ${esc(gr.acpl)} centipawns per move, and ${esc(gr.blunders)} blunder${gr.blunders === 1 ? '' : 's'} and ${esc(gr.mistakes)} mistake${gr.mistakes === 1 ? '' : 's'} (Lichess scale) in ${esc(gr.moves)} moves. ${gr.short ? '<b>Short game, so very rough.</b> ' : ''}<span class="muted">It weighs only the quality of your own moves (accuracy, centipawn loss, blunders and mistakes), calibrated on 8,600 analysed Lichess blitz games. A single game is typically off by ±${gr.err}; your form rating on the home screen (from 5+ games) is much steadier.</span></p>`
+    : '<p class="small muted grnote">Game rating: not enough moves in this game to estimate.</p>';
   const phaseRows = ['opening', 'middlegame', 'endgame'].filter((p) => sm.phases[p]).map((p) => { const x = sm.phases[p];
     return `<tr><td>${p}</td><td class="n">${x.moves}</td><td class="n">${Math.round(x.spent)}s</td><td class="n">${x.errors}</td></tr>`; }).join('');
   $('#results').innerHTML = `
     <div class="fig" id="graph"></div>
     <div class="legend"><span><span class="dot d-inaccuracy"></span>Inaccuracy</span><span><span class="dot d-mistake"></span>Mistake</span><span><span class="dot d-blunder"></span>Blunder</span><span>Tap the graph to jump</span></div>
     <p class="headline"><b>${esc(sm.headline)}</b></p>
-    <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>
+    <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}
     <h2>Key moments</h2>
     ${ls.length ? ls.map(({ m, e }, i) => `<div class="lesson ${m.cls || ''}"><h3>${i + 1}. ${esc(e.principle ? e.principle.title : e.verdict)}</h3>
       <div class="small muted">${esc(e.verdict)} · ${esc(label(m))} · ${esc(m.phase)} · ${esc(e.swing)}</div>

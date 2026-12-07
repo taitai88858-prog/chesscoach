@@ -83,6 +83,21 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   options?* or *Show me the best line*. The answer appears right there, and
   **▶ Play this line on the board** steps through it move by move. Below the game summary
   you can also ask *What went wrong?*, *What should I practise?* and *How was my clock?*
+- **Piece placement and plans.** Every position gets a *Your pieces and plan* card. It
+  shows your worst piece and where it belongs (for example "Knight on a6: on the rim.
+  Reroute it: a6 → c7 → e6"), good and bad squares (outposts, good and bad bishops, rooks
+  on open files and the 7th rank, the king's safety), and the plan the pawn structure
+  calls for: isolated pawn, majorities, passed pawns, weak pawns, bishop pair, space,
+  opposite-side castling. Pawn breaks are suggested only when Stockfish's top lines play
+  them. Ask *How are my pieces placed?* or *What's the plan here?* for more.
+- **Game rating and form rating.** Each review shows your rating and rating change, plus
+  an engine *game rating*: the rating you played at in that game. The home screen shows
+  your *form rating*: the median over your last 10 reviews (at least 5). Both come from a
+  model fitted on 8,600 analysed Lichess blitz games. It uses only the quality of your own
+  moves: accuracy, centipawn loss and the rate of blunders and mistakes. On players held
+  out of the fit, one game is typically off by about ±560 points and the 10-game form
+  rating by about ±260, so trust the form rating, not a single game. Details are in
+  `docs/js/gamerating.js`.
 - **Any game, anyone's games.** *Your games* lists your recent Lichess games: tap one to
   review it, and *Load older games* goes further back. Type another player's username to
   browse their games, or paste any game link.

@@ -6,6 +6,7 @@
 import { Chess } from '../lib/chess.js';
 import { numbered, winPct } from './analysis.js';
 import { moveDoes, explainMove, evalText, label, PRINCIPLES, THEME_NAME, fmtClock, loose } from './coach.js';
+import { worstPrinciple } from './pieces.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SIDE = { w: 'White', b: 'Black' };
@@ -50,6 +51,7 @@ export function questions(ctx) {
   const stm = fen.split(' ')[1];
   if (ctx.here && ctx.here.length) {
     q.push({ id: 'eval', text: 'Who\'s better, and why?' });
+    if (ctx.pr) q.push({ id: 'pieces', text: 'How are my pieces placed?' }, { id: 'plan', text: 'What\'s the plan here?' });
     q.push({ id: 'threat', text: stm === me ? 'What does my opponent want?' : 'What will they play now?' });
     if (stm === me) q.push({ id: 'options', text: 'What are my options?' });
     q.push({ id: 'line', text: 'Show me the best line' });
@@ -138,6 +140,24 @@ export function answer(id, ctx) {
     const top = here[0];
     lines.push({ fen, ucis: top.pv.slice(0, 10) });
     return out(`<p>${esc(evalText(top, stm))}, ${pct(myWin(top, stm, me))} for you.</p>` + walkHtml(walk(fen, top.pv, me, 8)) + playBtn(0));
+  }
+  if (id === 'pieces' && ctx.pr) {
+    const pr = ctx.pr;
+    if (!pr.pieces.length) return out('<p>Nothing stands out: your pieces are on normal squares. Look for a plan instead.</p>');
+    let h = `<ul class="plist">${[...pr.pieces].sort((a, c) => a.notes[0].good - c.notes[0].good).map((p) => `<li>${p.notes[0].good ? '✓' : '✗'} <b>${esc(PIECE_LABEL(p))}</b>: ${esc(p.notes[0].text)}</li>`).join('')}</ul>`;
+    if (pr.worst) h += worstHtml(pr);
+    return out(h);
+  }
+  if (id === 'plan' && ctx.pr) {
+    const pr = ctx.pr;
+    let h = pr.plans.length ? `<ol>${pr.plans.slice(0, 4).map((x) => `<li>${esc(x.text)}</li>`).join('')}</ol>` : '<p>No structural plan stands out. Improve your worst piece and look for targets.</p>';
+    if (pr.worst && pr.worst.idea) h += `<p><b>Piece to improve:</b> ${esc(PIECE_LABEL(pr.worst))}. ${esc(pr.worst.idea)}</p>`;
+    if (pr.engineSan && pr.myTurn && here && here[0]) {
+      const { words } = moveDoes(fen, here[0].pv[0], 'your');
+      h += `<p class="small">Stockfish's choice right now: <b>${esc(pr.engineSan)}</b>${words.length ? `: ${esc(words.slice(0, 2).join(', and '))}` : ''}. Plans are for quiet moments: if there is a threat or a tactic, that comes first.</p>`;
+      lines.push({ fen, ucis: here[0].pv.slice(0, 8) }); h += playBtn(0, 'Play Stockfish\'s line');
+    }
+    return out(h);
   }
   return out('<p>Sorry, I can\'t answer that here.</p>');
 }
@@ -228,6 +248,12 @@ export function chatContext(ctx, meta) {
   }
   out.push('', `Current position${m ? ` (after ${label(m)})` : ''}, ${SIDE[stm]} to move (FEN): ${fen}`);
   if (pos) out.push(`Assessment: ${pos.headline}`, ...pos.why.map((x) => `- ${x}`), ...pos.loose.map((x) => `- ${x}`), ...pos.threats.map((x) => `- ${x}`));
+  if (ctx.pr) {
+    const pr = ctx.pr;
+    out.push('Piece placement (computed from the board):', ...pr.pieces.map((p) => `- My ${PIECE_LABEL(p).toLowerCase()}: ${p.notes[0].text}`));
+    if (pr.worst) out.push(`- My worst piece: ${PIECE_LABEL(pr.worst).toLowerCase()} (${pr.worst.why}). ${pr.worst.idea || ''}`);
+    out.push(...pr.plans.map((x) => `- Structure/plan: ${x.text}`));
+  }
   if (here && here.length) out.push(`Stockfish lines here: ${here.slice(0, 3).map((l) => {
     const b = new Chess(fen), sans = [];
     for (const u of l.pv.slice(0, 8)) { try { sans.push(b.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san); } catch { break; } }
@@ -282,4 +308,27 @@ export function bestHtml(b, m) {
   bits.push(`<ol class="walk">${b.steps.slice(0, 5).map((s) => `<li><b>${esc(s.text)}</b> <span class="muted">${esc(s.who)}</span>${s.words.length ? `: ${esc(s.words.slice(0, 2).join(', and '))}` : ''}</li>`).join('')}</ol>`);
   bits.push('<button class="chip primary" data-best="1">▶ Play the best move on the board</button>');
   return `<div class="best"><div class="k">Best move</div>${bits.join('')}</div>`;
+}
+
+const LET = { n: 'Knight', b: 'Bishop', r: 'Rook', q: 'Queen', k: 'King' };
+export const PIECE_LABEL = (p) => `${LET[p.type]} on ${p.square}`;
+export function worstHtml(pr) {
+  const w = pr.worst; if (!w) return '';
+  const key = worstPrinciple(w), pp = key && PRINCIPLES[key];
+  let eng = '';
+  if (w.engine === 'agrees' && w.engineSan) eng = ` Stockfish's top move, ${w.engineSan}, does exactly this.`;
+  else if (w.engine === 'moves it' && w.engineSan) eng = ` Stockfish's top move, ${w.engineSan}, also improves this piece.`;
+  else if (w.engine === 'other' && w.engineSan && pr.myTurn) eng = ` (First things first: Stockfish's top move right now is ${w.engineSan}.)`;
+  return `<p><b>Worst piece: ${esc(PIECE_LABEL(w))}</b>, ${esc(w.why)}.${w.idea ? ` ${esc(w.idea)}` : ''}${esc(eng)}</p>
+    ${pp ? `<p class="small"><b>${esc(pp.title)}.</b> ${esc(pp.rule)}</p>` : ''}`;
+}
+export function piecesCardHtml(pr) {
+  if (!pr || (!pr.pieces.length && !pr.plans.length)) return '';
+  const bad = pr.pieces.filter((p) => !p.notes[0].good), good = pr.pieces.filter((p) => p.notes[0].good);
+  const row = (p) => `<li>${p.notes[0].good ? '✓' : '✗'} <b>${esc(PIECE_LABEL(p))}</b>: ${esc(p.notes[0].text)}</li>`;
+  return `<div class="pos pieces"><div class="k">Your pieces and plan</div>
+    ${pr.worst ? worstHtml(pr) : ''}
+    ${pr.plans.length ? `<p><b>Plan:</b> ${esc(pr.plans[0].text)}</p>` : ''}
+    ${bad.length + good.length > (pr.worst ? 1 : 0) || pr.plans.length > 1 ? `<details><summary>Notes on your pieces${pr.plans.length > 1 ? ' and more plans' : ''}</summary>
+      <ul class="plist">${[...bad, ...good].map(row).join('')}</ul>${pr.plans.slice(1).map((x) => `<p>${esc(x.text)}</p>`).join('')}</details>` : ''}</div>`;
 }

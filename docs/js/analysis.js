@@ -6,6 +6,8 @@ import { Chess } from '../lib/chess.js';
 export const INACCURACY = 10, MISTAKE = 20, BLUNDER = 30;
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
+// centipawns clamped like Lichess's ACPL (mate counts as +/-1000)
+export const cpOf = (score) => (score.mate !== null && score.mate !== undefined ? (score.mate > 0 ? 1000 : -1000) : Math.max(-1000, Math.min(1000, score.cp)));
 export function winPct(score) { // score: {cp, mate} from the POV we care about
   let cp;
   if (score.mate !== null && score.mate !== undefined) cp = score.mate > 0 ? 1000 : -1000;
@@ -215,6 +217,9 @@ export function judge({ fenBefore, uci, infosBefore, infosAfter, phase, clockBef
   const inTop = lines.find((l) => l.uci[0] === uci);
   if (inTop) drop = Math.min(drop, lines[0].win - inTop.win);
   drop = Math.max(0, Math.round(drop * 10) / 10);
+  let cpLoss = cpOf(sb) - cpOf(sa);
+  if (inTop) cpLoss = Math.min(cpLoss, cpOf(infosBefore[0]) - cpOf(infosBefore.find((l) => l.pv[0] === uci) || infosBefore[0]));
+  cpLoss = Math.max(0, Math.round(cpLoss));
   const replyInfo = terminalAfter ? null : (infosAfter || [])[0];
   const no = +fenBefore.split(' ')[5];
   const m = {
@@ -224,7 +229,7 @@ export function judge({ fenBefore, uci, infosBefore, infosAfter, phase, clockBef
     best: lines, reply: replyInfo ? { uci: replyInfo.pv.slice(0, 10), san: sanLine(fenAfter, replyInfo.pv),
       cp: replyInfo.cp, mate: replyInfo.mate } : null,
     cls: drop >= BLUNDER ? 'blunder' : drop >= MISTAKE ? 'mistake' : drop >= INACCURACY ? 'inaccuracy' : null,
-    accuracy: Math.round(moveAccuracy(drop) * 10) / 10, clockBefore, clockAfter, spent,
+    accuracy: Math.round(moveAccuracy(drop) * 10) / 10, cpLoss, clockBefore, clockAfter, spent,
     motifs: [], missedWin: false, missedChance: false, isBest, critical: false, deliveredMate: terminalAfter === 'mate',
   };
   tagMotifs(m, sb, replyInfo, initial, prev, terminalAfter === 'mate');
