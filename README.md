@@ -73,7 +73,8 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
 - **The board stays on screen.** In a review the board is pinned at the top and the
   analysis sits in tabs under it: *Game* (graph, game rating, move quality, key moments),
   *Move* (verdict and best move), *Position* (what's going on, threats, engine lines; ⚠
-  when there's a threat), *Pieces* (placement and plan), *Coach* (questions) and *Moves*
+  when there's a threat), *Strategy* (structure, endgame theory, piece placement), *Coach*
+  (questions) and *Moves*
   (move list, clock, opening). The tab you pick stays open as you step through the game. On an iPad
   or in landscape, the tabs sit beside the board.
 - **An icon on every move.** The square a piece moved to gets a badge: **!!** Brilliant
@@ -103,6 +104,21 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   calls for: isolated pawn, majorities, passed pawns, weak pawns, bishop pair, space,
   opposite-side castling. Pawn breaks are suggested only when Stockfish's top lines play
   them. Ask *How are my pieces placed?* or *What's the plan here?* for more.
+- **Strategy and theory.** The *Strategy* tab names the pawn structure when there is one
+  (isolated queen's pawn, hanging pawns, Carlsbad, Maroczy bind, French chain, King's
+  Indian chain, Stonewall, open Sicilian) and gives the standard plans for your side and
+  what your opponent is aiming for. In endgames it names the type (pawn, rook,
+  opposite-coloured bishops, bishop against knight, wrong rook pawn...) and teaches the
+  theory: opposition, the rule of the square (worked out for the pawns on the board),
+  Lucena and Philidor, trade pieces when ahead and pawns when behind. Recognition is
+  from the pawns and material only, so it never invents moves.
+- **Deeper opening lines.** In the opening (first 15 moves) the *Position* tab uses
+  Lichess's free cloud analysis when Lichess has the position (often depth 40-60), and
+  falls back to Stockfish on the phone.
+- **Your study plan.** On the home screen, after 3 reviews: what share of the winning
+  chances you give away comes from tactics versus strategy, and the three structures,
+  endgames or phases where you lose the most, each with what to study, puzzles to practise,
+  and a link straight to your costliest moment there.
 - **Game rating and form rating.** Each review shows your rating and rating change, plus
   an engine *game rating*: the rating you played at in that game. The home screen shows
   your *form rating*: the median over your last 10 reviews (at least 5). Both come from a

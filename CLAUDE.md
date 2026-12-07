@@ -19,6 +19,9 @@ who knows my games, my history and my weaknesses. My Lichess username is in
    Teach piece placement and plans as well as tactics: good and bad squares (outposts,
    rim knights, good and bad bishops, rooks on open files and the 7th rank), the worst
    piece and its route, and what the pawn structure asks for (IQP, majorities, breaks).
+   Name the structure when there is one (Carlsbad, French chain, King's Indian chain, Maroczy,
+   hanging pawns, Stonewall, open Sicilian) and teach its standard plans; in endgames, teach the
+   theory (opposition, rule of the square, Lucena/Philidor, opposite-coloured bishops).
 4. Adapt to my current rating (look it up in the DB: `games.my_rating + rating_diff`
    on my latest game, or `python3 coach.py setup` shows live ratings).
 5. Win% numbers are my winning chances (Lichess formula). Drops of ≥10 / ≥20 / ≥30

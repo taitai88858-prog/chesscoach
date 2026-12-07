@@ -52,6 +52,8 @@ export function questions(ctx) {
   if (ctx.here && ctx.here.length) {
     q.push({ id: 'eval', text: 'Who\'s better, and why?' });
     if (ctx.pr) q.push({ id: 'pieces', text: 'How are my pieces placed?' }, { id: 'plan', text: 'What\'s the plan here?' });
+    if (ctx.sr && ctx.sr.structure) q.push({ id: 'strategy', text: `How do I play the ${ctx.sr.structure.name.replace(/ \(.*\)/, '')}?` });
+    if (ctx.sr && ctx.sr.endgame) q.push({ id: 'strategy', text: `What's the theory of this ${ctx.sr.endgame.name.toLowerCase()}?` });
     q.push({ id: 'threat', text: stm === me ? 'What does my opponent want?' : 'What will they play now?' });
     if (stm === me) q.push({ id: 'options', text: 'What are my options?' });
     q.push({ id: 'line', text: 'Show me the best line' });
@@ -159,7 +161,29 @@ export function answer(id, ctx) {
     }
     return out(h);
   }
+  if (id === 'strategy' && ctx.sr) return out(strategyHtml(ctx.sr, true));
   return out('<p>Sorry, I can\'t answer that here.</p>');
+}
+
+// ------------------------------------------------------------------ strategy and theory card
+const PRACTICE = { middlegame: 'Middlegame', kingsideAttack: 'Kingside attack', queensideAttack: 'Queenside attack', endgame: 'Endgame',
+  pawnEndgame: 'Pawn endgame', rookEndgame: 'Rook endgame', bishopEndgame: 'Bishop endgame', knightEndgame: 'Knight endgame', queenEndgame: 'Queen endgame' };
+const practice = (t) => `<p class="small"><a href="https://lichess.org/training/${esc(t)}">Practise: ${esc(PRACTICE[t] || t)} puzzles</a></p>`;
+export function strategyHtml(sr, plain = false) {
+  if (!sr || (!sr.structure && !sr.endgame)) return '';
+  let h = '';
+  if (sr.structure) {
+    const st = sr.structure;
+    h += `<div class="k">Structure</div><b>${esc(st.name)}</b><p>${esc(st.idea)}</p>
+      <p><b>Your plan</b> (${st.mine ? 'this is your structure' : 'this is their structure'}):</p><ul>${st.plans.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <details${plain ? ' open' : ''}><summary>What they are aiming for</summary><ul>${st.theirs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>${practice(st.theme)}`;
+  }
+  if (sr.endgame) {
+    const eg = sr.endgame;
+    h += `<div class="k"${sr.structure ? ' style="margin-top:10px"' : ''}>Endgame theory</div><b>${esc(eg.name)}</b>
+      ${eg.tips.map((x) => `<p><b>${esc(x)}</b></p>`).join('')}<ul>${eg.theory.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${practice(eg.theme)}`;
+  }
+  return plain ? h : `<div class="pos strat">${h}</div>`;
 }
 
 // ------------------------------------------------------------------ game-level questions
@@ -254,6 +278,8 @@ export function chatContext(ctx, meta) {
     if (pr.worst) out.push(`- My worst piece: ${PIECE_LABEL(pr.worst).toLowerCase()} (${pr.worst.why}). ${pr.worst.idea || ''}`);
     out.push(...pr.plans.map((x) => `- Structure/plan: ${x.text}`));
   }
+  if (ctx.sr && ctx.sr.structure) { const st = ctx.sr.structure; out.push(`Named pawn structure (recognised from the pawns): ${st.name}, ${st.mine ? 'mine' : 'my opponent\'s'}. Standard plans for me: ${st.plans.join(' ')} What they aim for: ${st.theirs.join(' ')}`); }
+  if (ctx.sr && ctx.sr.endgame) { const eg = ctx.sr.endgame; out.push(`Endgame type: ${eg.name}. Theory: ${eg.theory.join(' ')} ${eg.tips.join(' ')}`); }
   if (here && here.length) out.push(`Stockfish lines here: ${here.slice(0, 3).map((l) => {
     const b = new Chess(fen), sans = [];
     for (const u of l.pv.slice(0, 8)) { try { sans.push(b.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san); } catch { break; } }

@@ -9,8 +9,10 @@ import { explainMove, explainPosition, lessons, summary, fmtClock, PRINCIPLES, T
   nullMoveFen, evalText } from './coach.js';
 import { gameRating, formRating, ratingText } from './gamerating.js';
 import { moveBadge, BADGES, BADGE_ORDER } from './coach.js';
-import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml, piecesCardHtml } from './chat.js';
+import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml, piecesCardHtml, strategyHtml } from './chat.js';
 import { pieceReport } from './pieces.js';
+import { strategyReport } from './strategy.js';
+import { studyPlan } from './study.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -107,6 +109,29 @@ async function lines(fen, multipv, nodes) {
   return res;
 }
 
+// Lichess cloud analysis: deep evaluations (often depth 40-60) of positions Lichess has stored,
+// mostly openings. Free, no account. Scores come from White's side, so flip them to the side to move.
+const cloudCache = new Map();
+async function cloudLines(fen) {
+  if (cloudCache.has(fen)) return cloudCache.get(fen);
+  let out = null;
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 2500);
+    const r = await fetch(`https://lichess.org/api/cloud-eval?fen=${encodeURIComponent(fen)}&multiPv=3`, { signal: ctl.signal });
+    clearTimeout(t);
+    if (r.ok) {
+      const j = await r.json(), flip = fen.split(' ')[1] === 'b' ? -1 : 1;
+      const ls = (j.pvs || []).map((p, i) => ({ multipv: i + 1, depth: j.depth, cp: p.mate === undefined ? p.cp * flip : null,
+        mate: p.mate === undefined ? null : p.mate * flip, pv: p.moves.split(' ') })).filter((l) => l.pv.length);
+      // only use it when it is deeper than the phone would get, and every move is legal here
+      if (j.depth >= 25 && ls.length && ls.every((l) => { try { const c = new Chess(fen); return !!c.move({ from: l.pv[0].slice(0, 2), to: l.pv[0].slice(2, 4), promotion: l.pv[0][4] }); } catch { return false; } }))
+        out = { depth: j.depth, lines: ls };
+    }
+  } catch { /* offline or not in the cloud: use the phone's engine */ }
+  cloudCache.set(fen, out);
+  return out;
+}
+
 let wakeLock = null;
 async function keepAwake(on) {
   try {
@@ -135,8 +160,8 @@ async function route() {
   $('#userChip').textContent = user() || 'Set username';
   if (!user()) { show('#setup'); $('#userInput').focus(); return; }
   const h = decodeURIComponent(location.hash);
-  const m = h.match(/^#g-([A-Za-z0-9]{8})(?:\/([A-Za-z0-9_-]{2,30}))?$/);
-  if (m) { clearTimeout(pollTimer); show('#review'); openReview(m[1], m[2] || user()); return; }
+  const m = h.match(/^#g-([A-Za-z0-9]{8})(?:\/([A-Za-z0-9_-]{2,30}))?(?:@(\d{1,3}))?$/); // @ply opens that move
+  if (m) { clearTimeout(pollTimer); show('#review'); openReview(m[1], m[2] || user(), m[3] ? +m[3] : null); return; }
   const p = h.match(/^#p-([A-Za-z0-9_-]{2,30})$/);
   show('#home'); stopReview(); renderHome(p ? p[1] : user());
 }
@@ -228,7 +253,19 @@ async function renderHistory() {
     <p style="margin:0">In a typical game of your last ${form.games} reviews (the median, so one fluke game doesn't skew it), you played like a <b>${esc(ratingText(form).replace('~', ''))}</b> player, usually accurate to about ±${form.err}${avgR ? `. Your Lichess rating in those games: about ${avgR}` : ''}.</p>
     <p class="small muted" style="margin:8px 0 0">Game by game: ${last.map((x) => esc(ratingText(gameRating(x.an)))).join(' · ')}</p></div>`
     : all.length ? `<p class="small muted">Review ${5 - Math.min(4, all.length)} more of your games to see your form rating: the engine's estimate of the level you play at.</p>` : '';
-  $('#patterns').innerHTML = trend + (top.length ? `<h2>Principles to work on</h2>` : '') + top.map(([k, n]) => {
+  let plan = '';
+  const sp = all.length >= 3 ? studyPlan(all.slice(0, 30)) : null;
+  if (sp && sp.buckets.length) {
+    const tac = sp.tacticalShare;
+    plan = `<h2>Your study plan</h2>
+      <p style="margin:0 0 8px">From your last ${sp.games} reviewed games: ${tac !== null ? `<b>${tac}%</b> of the winning chances you gave away came from tactics (a tactic you missed or allowed), ${100 - tac}% from strategy and technique.` : ''}
+      ${tac >= 60 ? ' Tactics first, then: 15 minutes of puzzles a day will move your rating faster than anything else. Then the topics below, in order.' : tac !== null ? ' Your errors are mostly strategic: the topics below are where your rating points are.' : ''}</p>
+      ${sp.buckets.slice(0, 3).map((b, i) => `<div class="lesson"><h3>${i + 1}. ${esc(b.name)}</h3>
+        <div class="small muted">${b.errors} error${b.errors === 1 ? '' : 's'} in ${b.games} game${b.games === 1 ? '' : 's'}, each costing you about ${Math.round(b.lost / b.errors)}% winning chances</div>
+        <p>${esc(b.tip || '')}</p>
+        <p class="small">${b.theme ? `<a href="https://lichess.org/training/${esc(b.theme)}">Practise: puzzles on this</a> · ` : ''}<a href="#g-${esc(b.worst.id)}@${b.worst.ply}">Your costliest moment: ${esc(b.worst.moveNo)}${b.worst.color === 'white' ? '.' : '...'}${esc(b.worst.san)} (−${Math.round(b.worst.drop)}%)</a></p></div>`).join('')}`;
+  } else if (all.length) plan = `<p class="small muted">Review ${3 - all.length} more of your games to get your study plan: where your winning chances actually go.</p>`;
+  $('#patterns').innerHTML = trend + plan + (top.length ? `<h2>Principles to work on</h2>` : '') + top.map(([k, n]) => {
     const p = PRINCIPLES[k];
     return `<div class="card"><h3>${esc(p.title)}</h3><p class="small muted" style="margin:0 0 6px">Key lesson in ${n} of your last ${Math.min(all.length, 30)} games</p>
       <p style="margin:0">${esc(p.rule)}</p><p class="small" style="margin:8px 0 0"><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></div>`;
@@ -239,10 +276,10 @@ async function renderHistory() {
 let R = null;
 function stopReview() { if (R) { R.dead = true; R = null; } keepAwake(false); }
 
-async function openReview(id, player) {
-  if (R && R.id === id && R.player === player) return;
+async function openReview(id, player, startPly = null) {
+  if (R && R.id === id && R.player === player) { if (startPly !== null && R.fens) { goto(startPly); setTab('move'); } return; }
   stopReview();
-  const st = R = { id, player, dead: false, ply: 0, variation: [], queue: [], token: 0, orientation: 'white', chat: [] };
+  const st = R = { id, player, dead: false, ply: 0, variation: [], queue: [], token: 0, orientation: 'white', chat: [], startPly };
   $('#ghead').innerHTML = '<p class="muted">Loading game…</p>';
   $('#results').innerHTML = ''; $('#movesExtra').innerHTML = ''; $('#graph').innerHTML = ''; setPanels('', '', ''); $('#chat').innerHTML = '';
   const saved = await db.get(id);
@@ -265,7 +302,7 @@ async function openReview(id, player) {
   st.ply = st.fens.length - 1;
   renderMoves(st);
   setTab('game');
-  if (saved && saved.an) { st.an = saved.an; finishReview(st); goto(st.ply); return; }
+  if (saved && saved.an) { st.an = saved.an; finishReview(st); goto(startPly ?? st.ply); if (startPly !== null) setTab('move'); return; }
   $('#results').innerHTML = '<p class="small muted">The game summary, key moments and your game rating appear here when the review finishes. You can already step through the moves.</p>';
   goto(st.ply);
   runAnalysis(st);
@@ -296,8 +333,8 @@ async function runAnalysis(st) {
   await db.put({ id: st.id, meta: st.meta, game: gameLite, an: st.an, savedAt: Date.now(), seconds: Math.round((Date.now() - t0) / 1000) });
   finishReview(st);
   const crit = st.an.criticalPly;
-  goto(crit || st.ply);
-  setTab('game');
+  goto(st.startPly ?? (crit || st.ply));
+  setTab(st.startPly !== null ? 'move' : 'game');
 }
 
 // ---------------------------------------------------------------- board
@@ -379,7 +416,8 @@ async function coachHere(st) {
       varMove.judged = judge({ fenBefore: varMove.fenBefore, uci: varMove.uci, infosBefore: before, infosAfter: after,
         phase: phaseFor(varMove.fenBefore, st.ply + st.variation.length), isMine: true });
     }
-    const here = await lines(fen, 3, s.live);
+    const cloud = +fen.split(' ')[5] <= 15 ? await cloudLines(fen) : null;
+    const here = cloud ? cloud.lines : await lines(fen, 3, s.live);
     const nf = nullMoveFen(fen);
     const threat = nf ? (await lines(nf, 1, Math.round(s.live / 3)))[0] : null;
     if (token !== st.token || R !== st) return;
@@ -389,12 +427,14 @@ async function coachHere(st) {
     if (vm) { shapes(st, vm); setBadge(st, vm, moveBadge(vm)); }
     let pr = null;
     try { pr = pieceReport(fen, st.meta.color[0], here[0] && here[0].pv, here.map((l) => l.pv[0])); } catch (err) { console.warn('pieces', err); }
+    let sr = null;
+    try { sr = strategyReport(fen, st.meta.color[0]); } catch (err) { console.warn('strategy', err); }
     setPanels((vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried', moveBadge(vm)) : moveCard) || none,
-      positionHtml(pos, here, fen), pr ? piecesCardHtml(pr) : '<p class="small muted">No piece notes for this position.</p>');
+      positionHtml(pos, here, fen, cloud), (strategyHtml(sr) + (pr ? piecesCardHtml(pr) : '')) || '<p class="small muted">No piece notes for this position.</p>');
     const warn = pos.threats.some((t) => /threatens|in check/.test(t));
     $('.tabs [data-tab="pos"]').innerHTML = warn ? 'Position <span class="warn" aria-label="threat">⚠</span>' : 'Position';
     bindBest(vm || gameMove);
-    st.ctx = { fen, me: st.meta.color[0], here, threat, pos, pr, m: vm || gameMove, rating: st.meta.myRating };
+    st.ctx = { fen, me: st.meta.color[0], here, threat, pos, pr, sr, m: vm || gameMove, rating: st.meta.myRating };
     renderChat(st);
   } catch (e) { if (token === st.token && R === st) $('#tPos').innerHTML = `<p class="small">Engine error: ${esc(e.message)}</p>`; }
 }
@@ -453,14 +493,15 @@ function moveHtml(m, e, who, bd) {
     ${e.clock ? `<p class="small">${esc(e.clock)}</p>` : ''}</div>`;
 }
 
-function positionHtml(pos, here, fen) {
+function positionHtml(pos, here, fen, cloud) {
   const stm = fen.split(' ')[1];
   const ln = here.slice(0, 2).map((l) => `<div class="ln"><span class="ev">${esc(evalText(l, stm))}</span>${esc(numbered(fen, sanLine(fen, l.pv, 8)))}</div>`).join('');
   return `<div class="pos"><div class="k">What's going on</div><b>${esc(pos.headline)}</b>
     ${pos.threats.map((t) => (/threatens|in check/.test(t) ? `<div class="threat"><p>⚠ ${esc(t)}</p></div>` : `<p>💡 ${esc(t)}</p>`)).join('')}
     ${pos.plan ? `<p><b>Plan:</b> ${esc(pos.plan)}</p>` : ''}
     ${pos.principle ? `<p class="small"><b>Principle:</b> ${esc(pos.principle.title.replace(/[.?!]?$/, (x) => x || '.'))} ${esc(pos.principle.rule)}</p>` : ''}
-    <details><summary>Why (material, kings, pawns, loose pieces)</summary><ul>${[...pos.why, ...pos.loose].map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${ln}</details></div>`;
+    ${cloud ? `<div class="k" style="margin-top:10px">Main lines · Lichess cloud analysis, depth ${esc(cloud.depth)}</div>${ln}` : ''}
+    <details><summary>Why (material, kings, pawns, loose pieces)</summary><ul>${[...pos.why, ...pos.loose].map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${cloud ? '' : ln}</details></div>`;
 }
 
 // ---------------------------------------------------------------- coach chat (in the app)
