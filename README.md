@@ -133,6 +133,15 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   out of the fit, one game is typically off by about ±560 points and the 10-game form
   rating by about ±260, so trust the form rating, not a single game. Details are in
   `docs/js/gamerating.js`.
+- **Chess.com too.** Add your Chess.com username (tap the username button) and switch the
+  home screen between *Lichess* and *Chess.com*. Chess.com games come from Chess.com's free
+  public API (no account or key) and get the full coaching: Stockfish on your phone,
+  badges, strategy, chat. You can also paste a chess.com game link, or look at another
+  Chess.com player's games. Chess.com has no public engine, so the analysis is the app's
+  own; when you reviewed a game on Chess.com, its accuracy numbers are shown beside ours
+  (the formulas differ, so they won't match). The game rating stays on the Lichess scale.
+  Chess.com doesn't publish games in progress, so there is no "waiting for your game to
+  end": open the app after the game. The computer pipeline (`coach.py`) is Lichess only.
 - **Any game, anyone's games.** *Your games* lists your recent Lichess games: tap one to
   review it, and *Load older games* goes further back. Type another player's username to
   browse their games, or paste any game link.

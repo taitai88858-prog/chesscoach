@@ -13,6 +13,7 @@ import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatCon
 import { pieceReport } from './pieces.js';
 import { strategyReport } from './strategy.js';
 import { studyPlan } from './study.js';
+import { ccGames, ccGame, ccExists } from './chesscom.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -88,7 +89,7 @@ function meta(g, user) {
   return { id: g.id, color, spectator, player: spectator ? name(g.players.white) : name(mine), opponent: name(opp),
     oppRating: opp.rating, myRating: mine.rating, ratingDiff: mine.ratingDiff,
     result: !g.winner ? 'draw' : g.winner === color ? 'win' : 'loss', status: g.status, speed: g.speed,
-    tc: g.clock ? `${Math.round(g.clock.initial / 60)}+${g.clock.increment}` : 'correspondence',
+    tc: g.clock ? `${Math.round(g.clock.initial / 60)}+${g.clock.increment}` : g.source === 'chesscom' ? 'daily' : 'correspondence',
     opening: g.opening ? g.opening.name : '', eco: g.opening ? g.opening.eco : '', openingPly: g.opening ? g.opening.ply : null,
     playedAt: g.lastMoveAt || g.createdAt };
 }
@@ -141,7 +142,15 @@ async function keepAwake(on) {
 }
 
 // ---------------------------------------------------------------- routing
-const user = () => LS.get('user', '');
+const user = () => LS.get('user', '');            // Lichess username
+const ccUser = () => LS.get('ccUser', '');        // Chess.com username
+const isMe = (n) => !!n && [user(), ccUser()].some((u) => u && u.toLowerCase() === n.toLowerCase());
+// which site's games the home screen shows
+const source = () => { const s = LS.get('source', ''); return s === 'chesscom' && ccUser() ? 'chesscom' : s === 'lichess' && user() ? 'lichess' : user() ? 'lichess' : 'chesscom'; };
+const meOn = (src) => (src === 'chesscom' ? ccUser() : user());
+const SITE = { lichess: 'Lichess', chesscom: 'Chess.com' };
+// Chess.com games have ids "c<number>" and live at #c-<number>; Lichess games at #g-<id>
+const gameHash = (id, player) => (String(id).startsWith('c') ? `#c-${String(id).slice(1)}` : `#g-${id}`) + (player && !isMe(player) ? '/' + encodeURIComponent(player) : '');
 function show(id) {
   for (const s of ['#setup', '#home', '#review']) $(s).classList.toggle('hidden', s !== id);
   document.body.classList.toggle('reviewing', id === '#review');
@@ -157,51 +166,63 @@ function setTab(t) {
 const MOVE_PANELS = ['#tMove', '#tPos', '#tPieces'];
 const setPanels = (move, pos, pieces) => { for (const [id, h] of [['#tMove', move], ['#tPos', pos], ['#tPieces', pieces]]) if (h !== undefined) $(id).innerHTML = h; };
 async function route() {
-  $('#userChip').textContent = user() || 'Set username';
-  if (!user()) { show('#setup'); $('#userInput').focus(); return; }
+  $('#userChip').textContent = [user(), ccUser()].filter(Boolean).join(' · ') || 'Set username';
+  if (!user() && !ccUser()) { show('#setup'); $('#userInput').focus(); return; }
   const h = decodeURIComponent(location.hash);
-  const m = h.match(/^#g-([A-Za-z0-9]{8})(?:\/([A-Za-z0-9_-]{2,30}))?(?:@(\d{1,3}))?$/); // @ply opens that move
-  if (m) { clearTimeout(pollTimer); show('#review'); openReview(m[1], m[2] || user(), m[3] ? +m[3] : null); return; }
-  const p = h.match(/^#p-([A-Za-z0-9_-]{2,30})$/);
-  show('#home'); stopReview(); renderHome(p ? p[1] : user());
+  // #g-<lichess id> or #c-<chess.com number>, then /player if not you, then @ply to open a move
+  const m = h.match(/^#(?:g-([A-Za-z0-9]{8})|c-(\d{4,15}))(?:\/([A-Za-z0-9_-]{2,30}))?(?:@(\d{1,3}))?$/);
+  if (m) { clearTimeout(pollTimer); show('#review'); openReview(m[1] || 'c' + m[2], m[3] || (m[1] ? user() : ccUser()), m[4] ? +m[4] : null); return; }
+  const p = h.match(/^#([pq])-([A-Za-z0-9_-]{2,30})$/); // p: Lichess player, q: Chess.com player
+  const src = p ? (p[1] === 'q' ? 'chesscom' : 'lichess') : source();
+  show('#home'); stopReview(); renderHome(p ? p[2] : meOn(src), src);
 }
 window.addEventListener('hashchange', route);
 
 // ---------------------------------------------------------------- home
 let pollTimer = null;
-async function renderHome(player) {
+async function renderHome(player, src = source()) {
   clearTimeout(pollTimer);
+  const sw = $('#srcSwitch');
+  sw.innerHTML = ['lichess', 'chesscom'].map((k) => (meOn(k) ? `<button class="chip" data-src="${k}" aria-pressed="${k === src}">${SITE[k]}</button>`
+    : `<button class="chip" data-add="${k}">+ ${SITE[k]}</button>`)).join('');
+  for (const b of sw.querySelectorAll('[data-src]')) b.onclick = () => { LS.set('source', b.dataset.src); if (location.hash === '' || location.hash === '#') route(); else location.hash = '#'; };
+  for (const b of sw.querySelectorAll('[data-add]')) b.onclick = () => { $('#userChip').click(); $(b.dataset.add === 'chesscom' ? '#ccInput' : '#userInput').focus(); };
   $('#autoReview').checked = LS.get('autoReview', true);
   $('#strength').value = LS.get('strength', 'quick');
   renderBridge();
-  const mine = player.toLowerCase() === user().toLowerCase();
+  const mine = player.toLowerCase() === meOn(src).toLowerCase();
   $('#latest').classList.toggle('hidden', !mine);
-  $('#gamesTitle').textContent = mine ? 'Your games' : `${player}'s games`;
+  $('#gamesTitle').textContent = mine ? `Your ${SITE[src]} games` : `${player}'s ${SITE[src]} games`;
   $('#playerBack').classList.toggle('hidden', mine);
   renderHistory();
-  renderGames(player);
-  if (mine) checkLatest();
+  renderGames(player, false, src);
+  if (mine) checkLatest(src);
 }
 
 let gamesState = null;
-async function renderGames(player, more = false) {
-  if (!more || !gamesState || gamesState.player !== player) gamesState = { player, games: [], done: false };
+async function renderGames(player, more = false, src = 'lichess') {
+  if (!more || !gamesState || gamesState.player !== player || gamesState.src !== src) gamesState = { player, src, games: [], done: false, cc: null };
   const st = gamesState, el = $('#games');
-  if (!more) el.innerHTML = '<li class="muted small">Loading games from Lichess…</li>';
+  if (!more) el.innerHTML = `<li class="muted small">Loading games from ${SITE[src]}…</li>`;
   $('#moreGames').classList.add('hidden');
   const last = st.games[st.games.length - 1];
-  const got = await lichessGames(player, { max: 15, until: last ? (last.createdAt - 1) : undefined });
+  let got;
+  if (src === 'chesscom') {
+    let res = null; try { res = await ccGames(player, st.cc, 15); } catch { res = null; }
+    if (gamesState !== st) return;
+    got = res && res.games; if (res) { st.cc = res.state; st.done = res.done; }
+  } else got = await lichessGames(player, { max: 15, until: last ? (last.createdAt - 1) : undefined });
   if (gamesState !== st) return;
-  if (!got) { el.innerHTML = `<li class="muted small">Couldn't load ${esc(player)}'s games from Lichess. Paste a game link above instead.</li>`; return; }
+  if (!got) { el.innerHTML = `<li class="muted small">Couldn't load ${esc(player)}'s games from ${SITE[src]}${src === 'chesscom' ? ' (check the username)' : ''}. Paste a game link above instead.</li>`; return; }
   const fresh = got.filter((g) => g.moves);
   st.games.push(...fresh);
-  st.done = got.length < 15;
+  if (src !== 'chesscom') st.done = got.length < 15;
   for (const g of fresh) if (finished(g)) gameCache.set(g.id, g);
   const saved = new Map((await db.all()).filter((x) => x.an).map((x) => [x.id, x]));
   if (gamesState !== st) return;
   el.innerHTML = st.games.length ? st.games.map((g) => {
     const mt = meta(g, player), sv = saved.get(g.id), live = !finished(g);
-    const href = `#g-${g.id}${player.toLowerCase() === user().toLowerCase() ? '' : '/' + encodeURIComponent(player)}`;
+    const href = gameHash(g.id, player);
     return `<li><a href="${live ? `https://lichess.org/${esc(g.id)}` : esc(href)}"><span class="res ${mt.result}">${live ? 'Playing' : esc(cap(mt.result))}</span> ${esc(mt.color === 'white' ? '♔' : '♚')} vs ${esc(mt.opponent)} <span class="muted">(${esc(mt.oppRating ?? '?')})</span>
       <div class="muted small">${esc(mt.opening || 'Unknown opening')} · ${esc(mt.tc)} · ${esc(ago(mt.playedAt))}</div></a>
       <span class="small ${sv ? '' : 'muted'}" style="text-align:right">${sv ? `${esc(sv.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(sv.an)))}</span>` : live ? '' : 'Review'}</span></li>`;
@@ -209,26 +230,32 @@ async function renderGames(player, more = false) {
   $('#moreGames').classList.toggle('hidden', st.done || !st.games.length);
 }
 
-async function checkLatest() {
+async function checkLatest(src = source()) {
   const box = $('#latest');
   let g;
-  try { g = await lichess(`/api/user/${encodeURIComponent(user())}/current-game?${GAME_Q}`); }
-  catch (e) { box.innerHTML = `<p style="margin:0">Couldn't reach Lichess: ${esc(e.message)}</p>`; return; }
-  if (!g) { box.innerHTML = `<p style="margin:0">No games found for <b>${esc(user())}</b>.</p>`; return; }
-  const mt = meta(g, user());
+  const me = meOn(src), token = checkLatest.token = (checkLatest.token || 0) + 1; // a newer call (site switch) wins
+  if (box.dataset.src !== src) { box.dataset.src = src; box.innerHTML = `<p class="muted" style="margin:0">Checking your latest ${SITE[src]} game…</p>`; }
+  try {
+    if (src === 'chesscom') { const res = await ccGames(me, null, 1); g = res && res.games[0]; if (g) gameCache.set(g.id, g); }
+    else g = await lichess(`/api/user/${encodeURIComponent(me)}/current-game?${GAME_Q}`);
+  } catch (e) { if (token === checkLatest.token) box.innerHTML = `<p style="margin:0">Couldn't reach ${SITE[src]}: ${esc(e.message)}</p>`; return; }
+  if (token !== checkLatest.token) return;
+  if (!g) { box.innerHTML = `<p style="margin:0">No games found for <b>${esc(me)}</b> on ${SITE[src]}.</p>`; return; }
+  const mt = meta(g, me);
   if (!finished(g)) {
     box.innerHTML = `<h3>Game in progress vs ${esc(mt.opponent)}</h3><p class="muted small" style="margin:0">Keep this open: the review starts the moment your game ends.</p>`;
     if (!$('#home').classList.contains('hidden')) pollTimer = setTimeout(checkLatest, 5000);
     return;
   }
   const saved = await db.get(g.id);
+  if (token !== checkLatest.token) return;
   const fresh = Date.now() - mt.playedAt < 3 * 3600 * 1000;
   box.innerHTML = `<div class="row" style="justify-content:space-between"><div><span class="res ${mt.result}">${esc(cap(mt.result))}</span> as ${esc(mt.color)} vs ${esc(mt.opponent)} (${esc(mt.oppRating ?? '?')})
     <div class="muted small">${esc(mt.opening)} · ${esc(mt.tc)} · ${esc(ago(mt.playedAt))}</div></div></div>
-    <a class="btn primary" href="#g-${esc(g.id)}">${saved ? 'Open review' : 'Review this game'}</a>`;
+    <a class="btn primary" href="${esc(gameHash(g.id))}">${saved ? 'Open review' : 'Review this game'}</a>`;
   if (!saved && fresh && LS.get('autoReview', true) && !checkLatest.started?.has(g.id)) {
     (checkLatest.started ||= new Set()).add(g.id);
-    location.hash = '#g-' + g.id;
+    location.hash = gameHash(g.id);
   }
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -236,21 +263,22 @@ function ago(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 6
 
 async function renderHistory() {
   const everything = (await db.all()).filter((x) => x.an).sort((a, b) => b.meta.playedAt - a.meta.playedAt);
-  const isMine = (x) => !x.meta.spectator && (!x.meta.player || x.meta.player.toLowerCase() === user().toLowerCase());
+  const isMine = (x) => !x.meta.spectator && (!x.meta.player || isMe(x.meta.player));
   const all = everything.filter(isMine);
   $('#savedCount').textContent = everything.length ? `(${everything.length})` : '';
-  $('#history').innerHTML = everything.length ? everything.slice(0, 40).map((x) => `<li><a href="#g-${esc(x.id)}${x.meta.spectator || (x.meta.player && x.meta.player.toLowerCase() !== user().toLowerCase()) ? '/' + encodeURIComponent(x.meta.player || '') : ''}"><span class="res ${x.meta.result}">${esc(cap(x.meta.result))}</span> ${isMine(x) ? '' : esc(x.meta.player || '') + ' '}vs ${esc(x.meta.opponent)}
-    <div class="muted small">${esc(x.meta.opening || '')} · ${esc(new Date(x.meta.playedAt).toLocaleDateString())}</div></a><span class="small" style="text-align:right">${esc(x.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(x.an)))}</span></span></li>`).join('')
+  $('#history').innerHTML = everything.length ? everything.slice(0, 40).map((x) => `<li><a href="${esc(gameHash(x.id, x.meta.spectator || !isMine(x) ? x.meta.player || '' : null))}"><span class="res ${x.meta.result}">${esc(cap(x.meta.result))}</span> ${isMine(x) ? '' : esc(x.meta.player || '') + ' '}vs ${esc(x.meta.opponent)}
+    <div class="muted small">${String(x.id).startsWith('c') ? 'Chess.com · ' : ''}${esc(x.meta.opening || '')} · ${esc(new Date(x.meta.playedAt).toLocaleDateString())}</div></a><span class="small" style="text-align:right">${esc(x.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(x.an)))}</span></span></li>`).join('')
     : '<li class="muted small">Reviews you run are saved here, on this phone.</li>';
   // principles that keep costing you points
   const count = {};
   for (const x of all) for (const { e } of lessons(x.an)) if (e.principleKey) count[e.principleKey] = (count[e.principleKey] || 0) + 1;
   const top = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const last = all.slice(0, 10), form = formRating(last.map((x) => x.an));
-  const rated = last.filter((x) => x.meta.myRating);
-  const avgR = rated.length ? Math.round(rated.reduce((a, x) => a + x.meta.myRating, 0) / rated.length / 10) * 10 : null;
+  const avgOn = (cc) => { const r = last.filter((x) => x.meta.myRating && String(x.id).startsWith('c') === cc); return r.length ? Math.round(r.reduce((a, x) => a + x.meta.myRating, 0) / r.length / 10) * 10 : null; };
+  const rl = avgOn(false), rc = avgOn(true);
+  const avgR = rl || rc ? [rl ? `${rl} on Lichess` : '', rc ? `${rc} on Chess.com` : ''].filter(Boolean).join(', ') : null;
   const trend = form ? `<div class="card"><h3>Your form rating: ${esc(ratingText(form))}</h3>
-    <p style="margin:0">In a typical game of your last ${form.games} reviews (the median, so one fluke game doesn't skew it), you played like a <b>${esc(ratingText(form).replace('~', ''))}</b> player, usually accurate to about ±${form.err}${avgR ? `. Your Lichess rating in those games: about ${avgR}` : ''}.</p>
+    <p style="margin:0">In a typical game of your last ${form.games} reviews (the median, so one fluke game doesn't skew it), you played like a <b>${esc(ratingText(form).replace('~', ''))}</b> player, usually accurate to about ±${form.err} (on the Lichess rating scale)${avgR ? `. Your rating in those games: about ${avgR}` : ''}.</p>
     <p class="small muted" style="margin:8px 0 0">Game by game: ${last.map((x) => esc(ratingText(gameRating(x.an)))).join(' · ')}</p></div>`
     : all.length ? `<p class="small muted">Review ${5 - Math.min(4, all.length)} more of your games to see your form rating: the engine's estimate of the level you play at.</p>` : '';
   let plan = '';
@@ -284,7 +312,10 @@ async function openReview(id, player, startPly = null) {
   $('#results').innerHTML = ''; $('#movesExtra').innerHTML = ''; $('#graph').innerHTML = ''; setPanels('', '', ''); $('#chat').innerHTML = '';
   const saved = await db.get(id);
   let g = (saved && saved.game) || gameCache.get(id);
-  if (!g) {
+  if (!g && id.startsWith('c')) {
+    try { g = await ccGame(player, id); } catch (e) { $('#ghead').innerHTML = `<p>${esc(e.message)}</p>`; return; }
+    if (!g) { $('#ghead').innerHTML = `<p>Game not found in ${esc(player)}'s Chess.com games of the last 6 months. Open it from the games list instead.</p>`; return; }
+  } else if (!g) {
     try { g = await lichess(`/game/export/${id}?${GAME_Q}`); } catch (e) { $('#ghead').innerHTML = `<p>${esc(e.message)}</p>`; return; }
     if (!g) { $('#ghead').innerHTML = '<p>Game not found on Lichess.</p>'; return; }
   }
@@ -296,8 +327,8 @@ async function openReview(id, player, startPly = null) {
   for (const san of (g.moves || '').split(' ').filter(Boolean)) { const m = b.move(san); st.ucis.push(m.from + m.to + (m.promotion || '')); st.sans.push(m.san); st.fens.push(b.fen()); }
   const mt = st.meta;
   $('#ghead').innerHTML = `<div>${mt.spectator ? `${esc(mt.player)} vs ${esc(mt.opponent)} · <span class="muted">coaching White's side</span>`
-    : `${player.toLowerCase() !== user().toLowerCase() ? esc(mt.player) + ': ' : ''}<span class="res ${mt.result}">${esc(cap(mt.result))}</span> as ${esc(mt.color)} (${esc(mt.myRating ?? '?')}${mt.ratingDiff ? `, <span class="${mt.ratingDiff > 0 ? 'up' : 'down'}">${mt.ratingDiff > 0 ? '+' : '−'}${Math.abs(mt.ratingDiff)}</span>` : ''}) vs ${esc(mt.opponent)} (${esc(mt.oppRating ?? '?')})`}</div>
-    <div class="muted small">${esc(mt.opening)} · ${esc(mt.tc)} · <a href="https://lichess.org/${esc(id)}${mt.color === 'black' ? '/black' : ''}">Lichess</a></div>`;
+    : `${!isMe(player) ? esc(mt.player) + ': ' : ''}<span class="res ${mt.result}">${esc(cap(mt.result))}</span> as ${esc(mt.color)} (${esc(mt.myRating ?? '?')}${mt.ratingDiff ? `, <span class="${mt.ratingDiff > 0 ? 'up' : 'down'}">${mt.ratingDiff > 0 ? '+' : '−'}${Math.abs(mt.ratingDiff)}</span>` : ''}) vs ${esc(mt.opponent)} (${esc(mt.oppRating ?? '?')})`}</div>
+    <div class="muted small">${esc(mt.opening)} · ${esc(mt.tc)} · ${g.source === 'chesscom' ? `<a href="${esc(g.url)}">Chess.com</a>` : `<a href="https://lichess.org/${esc(id)}${mt.color === 'black' ? '/black' : ''}">Lichess</a>`}</div>`;
   initBoard(st);
   st.ply = st.fens.length - 1;
   renderMoves(st);
@@ -596,11 +627,14 @@ function finishReview(st) {
   const grNote = gr ? `<p class="small grnote">Engine game rating: in this game ${mt.spectator ? 'White' : 'you'} played like a <b>${esc(ratingText(gr).replace('~', ''))}</b> player${
     mt.myRating && !mt.spectator ? ` (your rating: ${esc(mt.myRating)})` : ''}, based on ${esc(gr.acc)}% accuracy, an average loss of ${esc(gr.acpl)} centipawns per move, and ${esc(gr.blunders)} blunder${gr.blunders === 1 ? '' : 's'} and ${esc(gr.mistakes)} mistake${gr.mistakes === 1 ? '' : 's'} (Lichess scale) in ${esc(gr.moves)} moves. ${gr.short ? '<b>Short game, so very rough.</b> ' : ''}<span class="muted">It weighs only the quality of your own moves (accuracy, centipawn loss, blunders and mistakes), calibrated on 8,600 analysed Lichess blitz games. A single game is typically off by ±${gr.err}; your form rating on the home screen (from 5+ games) is much steadier.</span></p>`
     : '<p class="small muted grnote">Game rating: not enough moves in this game to estimate.</p>';
+  const acc = st.game.accuracies, oc = mt.color === 'white' ? 'black' : 'white';
+  const ccAcc = acc && acc[mt.color] !== undefined ? `<p class="small">Chess.com's own Game Review: ${esc(Math.round(acc[mt.color] * 10) / 10)}% accuracy for ${mt.spectator ? 'White' : 'you'}, ${esc(Math.round(acc[oc] * 10) / 10)}% for ${esc(mt.spectator ? 'Black' : mt.opponent)} <span class="muted">(Chess.com uses its own accuracy formula, so the two numbers won't match)</span>.</p>` : '';
+  const scale = st.game.source === 'chesscom' && gr ? '<p class="small muted">The game rating is on the Lichess scale. At club level Lichess ratings usually run higher than Chess.com ratings, so compare it with care.</p>' : '';
   const phaseRows = ['opening', 'middlegame', 'endgame'].filter((p) => sm.phases[p]).map((p) => { const x = sm.phases[p];
     return `<tr><td>${p}</td><td class="n">${x.moves}</td><td class="n">${Math.round(x.spent)}s</td><td class="n">${x.errors}</td></tr>`; }).join('');
   $('#results').innerHTML = `
     <p class="headline"><b>${esc(sm.headline)}</b></p>
-    <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}
+    <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}${scale}${ccAcc}
     ${quality}${brill}
     <h2>Key moments</h2>
     ${ls.length ? ls.map(({ m, e }, i) => `<div class="lesson ${m.cls || ''}"><h3>${i + 1}. ${esc(e.principle ? e.principle.title : e.verdict)}</h3>
@@ -640,7 +674,7 @@ function renderGameChat(st, data) {
   for (const b of el.querySelectorAll('[data-ply]')) b.onclick = () => { goto(+b.dataset.ply); setTab('move'); };
 }
 async function patternCounts() {
-  const all = (await db.all()).filter((x) => x.an && !x.meta.spectator && (!x.meta.player || x.meta.player.toLowerCase() === user().toLowerCase()));
+  const all = (await db.all()).filter((x) => x.an && !x.meta.spectator && (!x.meta.player || isMe(x.meta.player)));
   const count = {};
   for (const x of all.slice(0, 30)) for (const { e } of lessons(x.an)) if (e.principleKey) count[e.principleKey] = (count[e.principleKey] || 0) + 1;
   return Object.entries(count).sort((a, b) => b[1] - a[1]);
@@ -706,9 +740,24 @@ function renderBridge() {
 
 // ---------------------------------------------------------------- controls & setup
 function bindUI() {
-  $('#setupForm').onsubmit = (e) => { e.preventDefault(); const v = $('#userInput').value.trim(); if (!/^[A-Za-z0-9_-]{2,30}$/.test(v)) { toast('That doesn\'t look like a Lichess username.'); return; } LS.set('user', v); route(); };
-  $('#userChip').onclick = () => { $('#userInput').value = user(); show('#setup'); };
-  $('#linkForm').onsubmit = (e) => { e.preventDefault(); const m = $('#linkInput').value.trim().match(/(?:lichess\.org\/)?([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:\/(?:white|black))?\/?(?:#\d+)?$/); if (m) location.hash = '#g-' + m[1]; else toast('Paste a lichess.org game link.'); };
+  $('#setupForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const v = $('#userInput').value.trim(), c = $('#ccInput').value.trim(), ok = (x) => /^[A-Za-z0-9_-]{2,30}$/.test(x);
+    if (!v && !c) { toast('Enter a Lichess or a Chess.com username (or both).'); return; }
+    if (v && !ok(v)) { toast('That doesn\'t look like a Lichess username.'); return; }
+    if (c && !ok(c)) { toast('That doesn\'t look like a Chess.com username.'); return; }
+    if (c && c.toLowerCase() !== ccUser().toLowerCase()) { let found = true; try { found = await ccExists(c); } catch { /* offline: keep it */ } if (!found) { toast('Chess.com doesn\'t know that username.'); return; } }
+    LS.set('user', v); LS.set('ccUser', c);
+    if (c && !v) LS.set('source', 'chesscom');
+    if (location.hash === '' || location.hash === '#') route(); else location.hash = '#';
+  };
+  $('#userChip').onclick = () => { $('#userInput').value = user(); $('#ccInput').value = ccUser(); show('#setup'); };
+  $('#linkForm').onsubmit = (e) => {
+    e.preventDefault();
+    const cc = $('#linkInput').value.trim().match(/chess\.com\/(?:game\/(?:live\/|daily\/)?|live\/game\/|daily\/game\/|analysis\/game\/(?:live|daily)\/)(\d{4,15})/);
+    if (cc) { if (!ccUser()) { toast('Add your Chess.com username first: the game is looked up in your Chess.com games.'); return; } location.hash = '#c-' + cc[1]; return; }
+    const m = $('#linkInput').value.trim().match(/(?:lichess\.org\/)?([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:\/(?:white|black))?\/?(?:#\d+)?$/); if (m) location.hash = '#g-' + m[1]; else toast('Paste a lichess.org or chess.com game link.');
+  };
   $('#bridgeForm').onsubmit = async (e) => {
     e.preventDefault();
     const url = $('#bridgeUrlIn').value.trim(), token = $('#bridgeTokenIn').value.trim();
@@ -717,8 +766,8 @@ function bindUI() {
     catch (err) { toast('Could not connect: ' + (err.message === 'Load failed' || err.message === 'Failed to fetch' ? 'computer not reachable' : err.message), 6000); }
   };
   $('#bridgeOff').onclick = () => { bridge.set(null); renderBridge(); };
-  $('#playerForm').onsubmit = (e) => { e.preventDefault(); const v = $('#playerInput').value.trim(); if (!/^[A-Za-z0-9_-]{2,30}$/.test(v)) { toast('That doesn\'t look like a Lichess username.'); return; } $('#playerInput').value = ''; location.hash = '#p-' + v; };
-  $('#moreGames').onclick = () => gamesState && renderGames(gamesState.player, true);
+  $('#playerForm').onsubmit = (e) => { e.preventDefault(); const v = $('#playerInput').value.trim(); if (!/^[A-Za-z0-9_-]{2,30}$/.test(v)) { toast('That doesn\'t look like a username.'); return; } $('#playerInput').value = ''; location.hash = (gamesState && gamesState.src === 'chesscom' ? '#q-' : '#p-') + v; };
+  $('#moreGames').onclick = () => gamesState && renderGames(gamesState.player, true, gamesState.src);
   $('#autoReview').onchange = (e) => LS.set('autoReview', e.target.checked);
   $('#strength').onchange = (e) => LS.set('strength', e.target.value);
   $('#bFirst').onclick = () => goto(0);
@@ -729,7 +778,7 @@ function bindUI() {
   $('#bBack').onclick = () => R && goto(R.ply);
   for (const b of document.querySelectorAll('.tabs [data-tab]')) b.onclick = () => setTab(b.dataset.tab);
   document.addEventListener('keydown', (e) => { if (!R || e.target.tagName === 'INPUT') return; if (e.key === 'ArrowLeft') $('#bPrev').click(); if (e.key === 'ArrowRight') $('#bNext').click(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !R && user()) checkLatest(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !R && meOn(source())) checkLatest(); });
 }
 
 bindUI();

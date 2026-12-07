@@ -151,6 +151,8 @@ body.reviewing header.top{display:none}
 .chat .chips .chip{background:var(--bg);border:1px solid var(--line)}
 .chat .a .chip{margin-top:6px}
 .chat .askrow{margin-top:10px}
+.srcs{display:flex;gap:6px;margin:-2px 0 6px}.srcs .chip[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);font-weight:600}
+label.small{display:block}label.small input{margin-top:4px}
 .saved{margin-top:20px}.saved summary{font-size:16px}
 code{font-family:ui-monospace,Menlo,monospace;font-size:13px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));background:#1d1b19;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;max-width:90vw}
@@ -165,16 +167,20 @@ cg-board square.last-move{background-color:rgba(155,199,0,.41)}
 
   <!-- first run -->
   <section id="setup" class="card stack hidden">
-    <h3>Your Lichess username</h3>
-    <p class="muted small" style="margin:0">Saved on this phone only. Games are fetched straight from Lichess; analysis runs on your phone.</p>
-    <form id="setupForm" class="row"><input id="userInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="username" aria-label="Lichess username"><button class="primary" style="flex:none">Save</button></form>
+    <h3>Your usernames</h3>
+    <p class="muted small" style="margin:0">Fill in one or both. Saved on this phone only. Games come straight from Lichess and Chess.com; the analysis runs on your phone.</p>
+    <form id="setupForm" class="stack">
+      <label class="small">Lichess<input id="userInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Lichess username" aria-label="Lichess username"></label>
+      <label class="small">Chess.com<input id="ccInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Chess.com username" aria-label="Chess.com username"></label>
+      <button class="primary">Save</button></form>
   </section>
 
   <!-- home -->
   <section id="home" class="hidden">
     <div id="latest" class="card stack"><p class="muted" style="margin:0">Checking your latest game…</p></div>
-    <form id="linkForm" class="row" style="margin-top:4px"><input id="linkInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a Lichess game link" aria-label="Lichess game link"><button style="flex:none">Review</button></form>
+    <form id="linkForm" class="row" style="margin-top:4px"><input id="linkInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a Lichess or Chess.com game link" aria-label="Game link"><button style="flex:none">Review</button></form>
     <div class="row" style="justify-content:space-between;align-items:baseline"><h2 id="gamesTitle" style="flex:none">Your games</h2><a id="playerBack" href="#" class="small hidden" style="flex:none">Back to my games</a></div>
+    <div id="srcSwitch" class="srcs" role="group" aria-label="Which site"></div>
     <ul id="games" class="list"></ul>
     <button id="moreGames" class="chip hidden" style="margin-top:10px">Load older games</button>
     <form id="playerForm" class="row" style="margin-top:14px"><input id="playerInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Another player's username" aria-label="Look at another player's games"><button style="flex:none">See games</button></form>
