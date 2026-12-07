@@ -8,6 +8,7 @@ import { analyseGame, judge, numbered, sanLine, winPct, phaseFor } from './analy
 import { explainMove, explainPosition, lessons, summary, fmtClock, PRINCIPLES, THEME_NAME, label, coachPrompt,
   nullMoveFen, evalText } from './coach.js';
 import { gameRating, formRating, ratingText } from './gamerating.js';
+import { moveBadge, BADGES, BADGE_ORDER } from './coach.js';
 import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml, piecesCardHtml } from './chat.js';
 import { pieceReport } from './pieces.js';
 
@@ -263,8 +264,8 @@ async function openReview(id, player) {
   initBoard(st);
   st.ply = st.fens.length - 1;
   renderMoves(st);
-  if (saved && saved.an) { st.an = saved.an; setTab('game'); finishReview(st); goto(st.ply); return; }
-  setTab('move');
+  setTab('game');
+  if (saved && saved.an) { st.an = saved.an; finishReview(st); goto(st.ply); return; }
   $('#results').innerHTML = '<p class="small muted">The game summary, key moments and your game rating appear here when the review finishes. You can already step through the moves.</p>';
   goto(st.ply);
   runAnalysis(st);
@@ -296,7 +297,7 @@ async function runAnalysis(st) {
   finishReview(st);
   const crit = st.an.criticalPly;
   goto(crit || st.ply);
-  setTab(crit ? 'move' : 'game');
+  setTab('game');
 }
 
 // ---------------------------------------------------------------- board
@@ -351,7 +352,8 @@ async function coachHere(st) {
   let moveCard = '';
   const key = fen + '|' + st.variation.length;
   if (st.chatKey !== key) { st.chatKey = key; st.chat = []; $('#chat').innerHTML = '<p class="small muted">Reading the position…</p>'; for (const id of MOVE_PANELS) $(id).scrollTop = 0; }
-  if (gameMove) moveCard = moveHtml(gameMove, explainMove(gameMove), gameMove.isMine ? 'Your move' : 'Their move');
+  if (gameMove) moveCard = moveHtml(gameMove, explainMove(gameMove), gameMove.isMine ? 'Your move' : 'Their move', badgeOf(st, gameMove));
+  setBadge(st, gameMove, gameMove && badgeOf(st, gameMove));
   const bindBest = (mm) => { const btn = $('#tMove [data-best]'); if (btn && mm) btn.onclick = () => playLine(st, { fen: mm.fenBefore, ucis: mm.best[0].uci.slice(0, 8) }); };
   shapes(st, gameMove);
   const none = varMove ? '' : st.ply === 0 ? '<p class="muted">Starting position. Step forward with ▶, or pick a move in the Moves tab.</p>'
@@ -384,10 +386,10 @@ async function coachHere(st) {
     const pos = explainPosition(fen, here, threat, st.meta.color[0]);
     if (pos.whiteWin !== undefined) $('#evalbar .fill').style.height = `${pos.whiteWin}%`;
     const vm = varMove && varMove.judged;
-    if (vm) shapes(st, vm);
+    if (vm) { shapes(st, vm); setBadge(st, vm, moveBadge(vm)); }
     let pr = null;
     try { pr = pieceReport(fen, st.meta.color[0], here[0] && here[0].pv, here.map((l) => l.pv[0])); } catch (err) { console.warn('pieces', err); }
-    setPanels((vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried') : moveCard) || none,
+    setPanels((vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried', moveBadge(vm)) : moveCard) || none,
       positionHtml(pos, here, fen), pr ? piecesCardHtml(pr) : '<p class="small muted">No piece notes for this position.</p>');
     const warn = pos.threats.some((t) => /threatens|in check/.test(t));
     $('.tabs [data-tab="pos"]').innerHTML = warn ? 'Position <span class="warn" aria-label="threat">⚠</span>' : 'Position';
@@ -416,15 +418,34 @@ function userMove(st, orig, dest) {
   refresh(st);
 }
 
+// The badge for a game move (book = still in the named opening) and the icon drawn on the board.
+function badgeOf(st, m) {
+  if (st.badges && !st.variation.length && m.ply && st.badges[m.ply - 1]) return st.badges[m.ply - 1];
+  return moveBadge(m, { book: !!(st.meta.openingPly && m.ply && m.ply <= st.meta.openingPly) });
+}
+function setBadge(st, m, bd) { st.badge = m && bd ? { sq: m.uci.slice(2, 4), bd } : null; drawBadge(st); }
+function drawBadge(st) {
+  const el = $('#board'); el.querySelector('.mbadge')?.remove();
+  if (!st.badge) return;
+  const { sq, bd } = st.badge, f = 'abcdefgh'.indexOf(sq[0]), r = +sq[1];
+  const col = st.orientation === 'white' ? f : 7 - f, row = st.orientation === 'white' ? 8 - r : r - 1, s = 7;
+  const d = document.createElement('div');
+  d.className = 'mbadge'; d.setAttribute('role', 'img'); d.setAttribute('aria-label', bd.label);
+  d.style.left = `${Math.min(100 - s, (col + 1) * 12.5 - s * 0.7)}%`; d.style.top = `${Math.max(0, row * 12.5 - s * 0.3)}%`;
+  d.innerHTML = `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="${bd.color}" stroke="#fff" stroke-width="7"/><text x="50" y="53" text-anchor="middle" dominant-baseline="central" font-size="${bd.sym.length > 1 ? 44 : 54}" font-weight="800" fill="#fff" font-family="-apple-system,system-ui,sans-serif">${esc(bd.sym)}</text></svg>`;
+  el.appendChild(d);
+}
+
 const TONE = { blunder: '✗ ', mistake: '✗ ', inaccuracy: '?! ', best: '★ ', good: '✓ ' };
-function moveHtml(m, e, who) {
+function moveHtml(m, e, who, bd) {
   const p = e.principle;
   const showBest = m.isMine || who !== 'Their move'; // your game moves, and every move you try
   const bx = showBest ? bestExplain(m) : null;
   const best = bx ? bestHtml(bx, m) : '';
   const facts = bx && bx.isBest ? [] : e.facts; // the best-move box already says what it does
-  return `<div class="verdict ${e.tone}"><div class="vhead"><b>${TONE[e.tone] || ''}${esc(e.verdict)}</b> · ${esc(who)} ${esc(label(m))} <span class="muted">${esc(e.swing)}</span></div>
-    ${facts.map((f) => `<p>${esc(f)}</p>`).join('')}
+  const head = bd ? `<span class="nag" style="background:${bd.color}">${esc(bd.sym)}</span><b>${esc(m.deliveredMate ? 'Checkmate!' : bd.label)}</b>` : `<b>${TONE[e.tone] || ''}${esc(e.verdict)}</b>`;
+  return `<div class="verdict ${e.tone}"><div class="vhead">${head} · ${esc(who)} ${esc(label(m))} <span class="muted">${esc(e.swing)}</span></div>
+    ${bd && bd.why && !m.deliveredMate ? `<p><b>${esc(bd.why)}</b></p>` : ''}${facts.map((f) => `<p>${esc(f)}</p>`).join('')}
     ${best || (e.better ? `<p><b>Better:</b> ${esc(e.better)}</p>` : '')}
     ${p ? `<div class="principle"><div class="k">Principle</div><b>${esc(p.title)}</b><p>${esc(p.rule)}</p>
       <details><summary>Why it works · how to spot it</summary><p>${esc(p.why)}</p><ol>${p.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
@@ -509,6 +530,13 @@ function pushMove(st, uci, fromLine) {
 function finishReview(st) {
   const an = st.an, mt = st.meta, sm = summary(an, mt), ls = lessons(an);
   st.lessons = ls;
+  st.badges = an.moves.map((m) => moveBadge(m, { book: !!(mt.openingPly && m.ply <= mt.openingPly) }));
+  const cnt = (mine) => { const c = {}; an.moves.forEach((m, i) => { if (m.isMine === mine) c[st.badges[i].key] = (c[st.badges[i].key] || 0) + 1; }); return c; };
+  const cMe = cnt(true), cOpp = cnt(false);
+  const quality = `<h2>Move quality</h2><table class="qtable"><tr><th></th><th></th><th class="n">${mt.spectator ? 'White' : 'You'}</th><th class="n">${mt.spectator ? 'Black' : 'Them'}</th></tr>
+    ${BADGE_ORDER.filter((k) => cMe[k] || cOpp[k]).map((k) => `<tr><td><span class="nag" style="background:${BADGES[k].color}">${esc(BADGES[k].sym)}</span></td>
+      <td><button data-badge="${k}">${esc(BADGES[k].label)}</button></td><td class="n">${cMe[k] || 0}</td><td class="n">${cOpp[k] || 0}</td></tr>`).join('')}</table>
+    <p class="small muted" style="margin:4px 0 0">Tap a row to step through ${mt.spectator ? 'White' : 'your'} moves of that kind on the board.</p>`;
   const gr = gameRating(an);
   const tiles = [['Game rating', ratingText(gr)], ['Accuracy', `${an.accuracy ?? '–'}%`], ['Errors', `${sm.counts.inaccuracy}·${sm.counts.mistake}·${sm.counts.blunder}`], ['Clock left', fmtClock(sm.endClock)]];
   const grNote = gr ? `<p class="small grnote">Engine game rating: in this game ${mt.spectator ? 'White' : 'you'} played like a <b>${esc(ratingText(gr).replace('~', ''))}</b> player${
@@ -519,6 +547,7 @@ function finishReview(st) {
   $('#results').innerHTML = `
     <p class="headline"><b>${esc(sm.headline)}</b></p>
     <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}
+    ${quality}
     <h2>Key moments</h2>
     ${ls.length ? ls.map(({ m, e }, i) => `<div class="lesson ${m.cls || ''}"><h3>${i + 1}. ${esc(e.principle ? e.principle.title : e.verdict)}</h3>
       <div class="small muted">${esc(e.verdict)} · ${esc(label(m))} · ${esc(m.phase)} · ${esc(e.swing)}</div>
@@ -533,6 +562,11 @@ function finishReview(st) {
     ${mt.opening ? `<h2>Opening</h2><p class="small">${esc(mt.opening)} (${esc(mt.eco)}). The named line ends after ${esc(Math.ceil((mt.openingPly || 0) / 2))} moves; from there you were on your own.</p>` : ''}
     <p class="small muted">${esc(an.depthNote || '')}. Every line shown comes from Stockfish on this phone.</p>`;
   for (const b of document.querySelectorAll('#results [data-ply]')) b.onclick = () => { goto(+b.dataset.ply); setTab('move'); };
+  for (const b of document.querySelectorAll('#results [data-badge]')) b.onclick = () => { // next of your moves with this badge
+    const plies = an.moves.map((m, i) => (m.isMine && st.badges[i].key === b.dataset.badge ? i + 1 : 0)).filter(Boolean);
+    if (!plies.length) { toast(mt.spectator ? 'White has none of those.' : 'You have none of those in this game.'); return; }
+    goto(plies.find((p) => p > st.ply) || plies[0]);
+  };
   st.gameChat = [];
   renderGameChat(st, { ls, sm, mt });
   renderMoves(st);
@@ -566,7 +600,9 @@ function renderMoves(st) {
     for (const k of [i, i + 1]) {
       if (k >= st.sans.length) { h += '<div></div>'; continue; }
       const m = st.an && st.an.moves[k];
-      const dot = m && m.isMine && m.cls ? `<span class="dot d-${m.cls}"></span>` : '';
+      const bd = st.badges && st.badges[k];
+      const dot = bd && ['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(bd.key) ? `<span class="nagt" style="color:${bd.color}">${esc(bd.sym)}</span>`
+        : m && m.isMine && m.cls ? `<span class="dot d-${m.cls}"></span>` : '';
       h += `<button data-ply="${k + 1}">${esc(st.sans[k])}${dot}</button>`;
     }
   }
@@ -635,7 +671,7 @@ function bindUI() {
   $('#bPrev').onclick = () => { if (!R) return; if (R.variation.length) { R.queue.unshift(R.variation.pop().uci); if (!R.variation.length) R.queue = []; refresh(R); } else goto(R.ply - 1); };
   $('#bNext').onclick = () => { if (!R) return; if (R.variation.length) { if (R.queue.length) pushMove(R, R.queue.shift(), true); } else goto(R.ply + 1); };
   $('#bLast').onclick = () => R && goto(R.fens.length - 1);
-  $('#bFlip').onclick = () => { if (!R) return; R.orientation = R.orientation === 'white' ? 'black' : 'white'; R.cg.set({ orientation: R.orientation }); $('#evalbar').classList.toggle('flipped', R.orientation === 'black'); };
+  $('#bFlip').onclick = () => { if (!R) return; R.orientation = R.orientation === 'white' ? 'black' : 'white'; R.cg.set({ orientation: R.orientation }); $('#evalbar').classList.toggle('flipped', R.orientation === 'black'); drawBadge(R); };
   $('#bBack').onclick = () => R && goto(R.ply);
   for (const b of document.querySelectorAll('.tabs [data-tab]')) b.onclick = () => setTab(b.dataset.tab);
   document.addEventListener('keydown', (e) => { if (!R || e.target.tagName === 'INPUT') return; if (e.key === 'ArrowLeft') $('#bPrev').click(); if (e.key === 'ArrowRight') $('#bNext').click(); });

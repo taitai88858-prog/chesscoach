@@ -570,3 +570,76 @@ export function coachPrompt({ fen, rating, moveText, explanation, position, line
   parts.push('', question || 'Why is this the right idea here, and what principle should I remember?');
   return parts.join('\n');
 }
+
+// ---------------------------------------------------------------- move badges (the icon on the board)
+// One label per move, from the engine's numbers only. Standard annotation symbols (!!, !, ?!, ?, ??).
+// win% are the mover's chances; thresholds are the same as the verdicts (INACCURACY etc. in analysis.js).
+export const BADGES = {
+  brilliant: { sym: '!!', label: 'Brilliant', color: '#1aa39a' },
+  great: { sym: '!', label: 'Great move', color: '#4a86c5' },
+  best: { sym: '★', label: 'Best move', color: '#2f9e5f' },
+  excellent: { sym: '✓', label: 'Excellent', color: '#5fae6e' },
+  good: { sym: '✓', label: 'Good', color: '#8aa877' },
+  book: { sym: '📖', label: 'Book move', color: '#a88865' },
+  inaccuracy: { sym: '?!', label: 'Inaccuracy', color: '#e5a50a' },
+  mistake: { sym: '?', label: 'Mistake', color: '#ef7d45' },
+  miss: { sym: '✗', label: 'Missed win', color: '#e0564f' },
+  blunder: { sym: '??', label: 'Blunder', color: '#d33b3c' },
+};
+export const BADGE_ORDER = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder'];
+
+// Material you leave en prise with this move (net of what it captured): >= 2 means a real sacrifice.
+function sacrifice(m) {
+  const b = new Chess(m.fenBefore), a = new Chess(m.fenAfter), me = m.color[0];
+  const before = new Set(loose(b, me).map((p) => p.square));
+  const fresh = loose(a, me).filter((p) => p.square === m.uci.slice(2, 4) || !before.has(p.square));
+  if (!fresh.length) return null;
+  const top = fresh[0], took = b.get(m.uci.slice(2, 4));
+  const net = VAL[top.type] - (took ? VAL[took.type] : 0);
+  if (net < 2) return null;
+  // A real offer: if they take it with their cheapest piece, you can't simply take back as much
+  // straight away (that would be a trade or a counter-attack, not a sacrifice).
+  const them = me === 'w' ? 'b' : 'w';
+  const takers = a.attackers(top.square, them).sort((x, y) => VAL[a.get(x).type] - VAL[a.get(y).type]);
+  for (const from of takers) {
+    const c = new Chess(m.fenAfter);
+    try { c.move({ from, to: top.square, promotion: 'q' }); } catch { continue; }
+    const back = Math.max(0, ...c.moves({ verbose: true }).filter((x) => x.captured).map((x) => VAL[x.captured] + (x.promotion ? VAL[x.promotion] - 1 : 0)));
+    if (c.isCheckmate() || back >= VAL[top.type] - 1) return null;
+    return { ...top, net };
+  }
+  return null;
+}
+
+// { key, sym, label, color, why } for a judged move. `book`: the move is still in the named opening.
+export function moveBadge(m, { book = false } = {}) {
+  if (!m) return null;
+  const mk = (key, why = '') => ({ key, ...BADGES[key], why });
+  const top = m.best || [], isBest = !!top[0] && top[0].uci[0] === m.uci;
+  if (m.cls === 'blunder') return mk('blunder');
+  if (m.cls && (m.missedWin || m.missedChance)) return mk('miss', m.missedWin ? 'You had a winning move here and let it go.' : 'Your opponent had just made a mistake, and this move let them off.');
+  if (m.cls) return mk(m.cls);
+  if (book) return mk('book', 'Still in opening theory.');
+  if (m.deliveredMate) return mk('best', 'Checkmate.');
+  const good = isBest || m.drop < 2;
+  if (good && m.winAfter >= 50 && m.winBefore < 97) {
+    const s = sacrifice(m);
+    if (s) return mk('brilliant', `A sacrifice that works: your ${NAME[s.type]} on ${s.square} can be taken, and Stockfish still rates this move ${isBest ? 'the best' : 'as good as the best'}.`);
+  }
+  if (isBest && top[1] && top[0].win - top[1].win >= 15 && m.winAfter >= 30) {
+    // not for obvious moves: a capture that simply wins material (equal-or-better trade, or a free piece),
+    // or a forced reply to check
+    const b = new Chess(m.fenBefore), me = m.color[0], them = me === 'w' ? 'b' : 'w';
+    const took = b.get(m.uci.slice(2, 4)), mover = b.get(m.uci.slice(0, 2));
+    const obviousTake = took && (VAL[took.type] >= VAL[mover.type] || !b.isAttacked(m.uci.slice(2, 4), them));
+    const forced = b.inCheck() && b.moves().length <= 3;
+    const escape = loose(b, me).some((p) => p.square === m.uci.slice(0, 2)); // just saving an attacked piece
+    const bal = (x) => material(x, me) - material(x, them);
+    const regain = took && bal(b) <= -2 && bal(new Chess(m.fenAfter)) >= -1; // taking back what you were owed
+    const recapture = obviousTake || forced || escape || regain;
+    if (!recapture) return mk('great', `The only good move: the next best keeps ${Math.round(top[1].win)}% instead of ${Math.round(top[0].win)}%.`);
+  }
+  if (isBest) return mk('best');
+  if (m.drop < 2) return mk('excellent', 'Almost as good as the best move.');
+  return mk('good');
+}

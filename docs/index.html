@@ -104,6 +104,12 @@ details{margin-top:6px}details summary{cursor:pointer;color:var(--accent);font-s
 details ol,details ul{margin:6px 0;padding-left:20px}
 .ask{margin-top:8px;background:var(--bg);border:1px solid var(--line)}
 .headline{margin:14px 0 0;font-size:16px}
+/* move badges: on the board (top-right of the square the piece moved to), in the Move tab and the move list */
+.mbadge{position:absolute;z-index:3;pointer-events:none;width:7%;aspect-ratio:1;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
+.mbadge svg{width:100%;height:100%;display:block}
+.nag{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;border-radius:12px;color:#fff;font-weight:800;font-size:13px;padding:0 6px;vertical-align:-5px;margin-right:4px}
+.nagt{font-weight:800;margin-left:3px}
+.qtable td{padding:3px 4px}.qtable td:first-child{width:34px}.qtable button{background:none;padding:2px 0;min-height:30px;font-size:14px;color:var(--ink);justify-content:flex-start;width:100%}
 /* review: the board stays on screen; the analysis lives in tabs below it (beside it on wide screens) */
 body.reviewing{height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
 body.reviewing main{flex:1;min-height:0;width:100%;display:flex;flex-direction:column;padding:6px 10px 0}
@@ -113,6 +119,7 @@ body.reviewing header.top{display:none}
 .rhead{display:flex;align-items:center;gap:6px;font-size:14px;line-height:1.35}
 .rhead .back{font-size:30px;line-height:1;text-decoration:none;color:var(--ink);padding:0 10px 4px 2px;min-height:40px;display:flex;align-items:center}
 .rhead #ghead{flex:1}
+.rhead #ghead .muted{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rside{flex:1;min-height:0;display:flex;flex-direction:column}
 .tabs{flex:none;display:flex;gap:2px;margin-top:8px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
@@ -202,8 +209,8 @@ cg-board square.last-move{background-color:rgba(155,199,0,.41)}
     </div>
     <div class="rside">
       <div class="tabs" role="tablist" aria-label="Analysis">
-        <button role="tab" data-tab="move">Move</button><button role="tab" data-tab="pos">Position</button><button role="tab" data-tab="pieces">Pieces</button>
-        <button role="tab" data-tab="coach">Coach</button><button role="tab" data-tab="game">Game</button><button role="tab" data-tab="moves">Moves</button>
+        <button role="tab" data-tab="game">Game</button><button role="tab" data-tab="move">Move</button><button role="tab" data-tab="pos">Position</button>
+        <button role="tab" data-tab="pieces">Pieces</button><button role="tab" data-tab="coach">Coach</button><button role="tab" data-tab="moves">Moves</button>
       </div>
       <div id="prog" class="hidden"><div class="progress"><div id="progBar"></div></div><p id="progText" class="small muted" style="margin:0"></p></div>
       <div class="panels">

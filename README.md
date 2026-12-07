@@ -71,11 +71,18 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   (*First ask: what does my opponent want?*, *Passed pawns must be pushed*, …), says why
   it works, and gives you a checklist for spotting it at the board.
 - **The board stays on screen.** In a review the board is pinned at the top and the
-  analysis sits in tabs under it: *Move* (verdict and best move), *Position* (what's going
-  on, threats, engine lines; ⚠ when there's a threat), *Pieces* (placement and plan),
-  *Coach* (questions), *Game* (graph, game rating, key moments) and *Moves* (move list,
-  clock, opening). The tab you pick stays open as you step through the game. On an iPad
+  analysis sits in tabs under it: *Game* (graph, game rating, move quality, key moments),
+  *Move* (verdict and best move), *Position* (what's going on, threats, engine lines; ⚠
+  when there's a threat), *Pieces* (placement and plan), *Coach* (questions) and *Moves*
+  (move list, clock, opening). The tab you pick stays open as you step through the game. On an iPad
   or in landscape, the tabs sit beside the board.
+- **An icon on every move.** The square a piece moved to gets a badge: **!!** Brilliant
+  (a real sacrifice Stockfish rates best: if they take, you can't just take back as much),
+  **!** Great (the only good move, not counting obvious captures, recaptures, escapes or
+  forced replies to check), **★** Best, **✓** Excellent (within 2% of best) or Good,
+  **📖** Book (still in the named opening), **?!** Inaccuracy, **?** Mistake, **✗** Missed
+  win and **??** Blunder. The *Game* tab counts them for both players; tap a row to step
+  through your moves of that kind.
 - **A board that coaches you.** Move pieces for either side and every move is judged.
   You always see **the best move and why**: what it does, what your move left loose that
   it keeps safe, what comes next, and the line. A green arrow marks the best move, and
