@@ -116,7 +116,20 @@ async function keepAwake(on) {
 
 // ---------------------------------------------------------------- routing
 const user = () => LS.get('user', '');
-function show(id) { for (const s of ['#setup', '#home', '#review']) $(s).classList.toggle('hidden', s !== id); }
+function show(id) {
+  for (const s of ['#setup', '#home', '#review']) $(s).classList.toggle('hidden', s !== id);
+  document.body.classList.toggle('reviewing', id === '#review');
+}
+// Review tabs: the board stays put, the analysis switches. The tab you pick sticks as you move through the game.
+let tab = 'move';
+function setTab(t) {
+  tab = t;
+  for (const b of document.querySelectorAll('.tabs [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
+  for (const p of document.querySelectorAll('.panels [data-panel]')) p.classList.toggle('on', p.dataset.panel === t);
+  if (t === 'game' && R) drawGraph(R);
+}
+const MOVE_PANELS = ['#tMove', '#tPos', '#tPieces'];
+const setPanels = (move, pos, pieces) => { for (const [id, h] of [['#tMove', move], ['#tPos', pos], ['#tPieces', pieces]]) if (h !== undefined) $(id).innerHTML = h; };
 async function route() {
   $('#userChip').textContent = user() || 'Set username';
   if (!user()) { show('#setup'); $('#userInput').focus(); return; }
@@ -230,7 +243,7 @@ async function openReview(id, player) {
   stopReview();
   const st = R = { id, player, dead: false, ply: 0, variation: [], queue: [], token: 0, orientation: 'white', chat: [] };
   $('#ghead').innerHTML = '<p class="muted">Loading game…</p>';
-  $('#results').innerHTML = ''; $('#engine').innerHTML = '';
+  $('#results').innerHTML = ''; $('#movesExtra').innerHTML = ''; $('#graph').innerHTML = ''; setPanels('', '', ''); $('#chat').innerHTML = '';
   const saved = await db.get(id);
   let g = (saved && saved.game) || gameCache.get(id);
   if (!g) {
@@ -249,7 +262,10 @@ async function openReview(id, player) {
     <div class="muted small">${esc(mt.opening)} · ${esc(mt.tc)} · <a href="https://lichess.org/${esc(id)}${mt.color === 'black' ? '/black' : ''}">Lichess</a></div>`;
   initBoard(st);
   st.ply = st.fens.length - 1;
-  if (saved && saved.an) { st.an = saved.an; finishReview(st); goto(st.ply); return; }
+  renderMoves(st);
+  if (saved && saved.an) { st.an = saved.an; setTab('game'); finishReview(st); goto(st.ply); return; }
+  setTab('move');
+  $('#results').innerHTML = '<p class="small muted">The game summary, key moments and your game rating appear here when the review finishes. You can already step through the moves.</p>';
   goto(st.ply);
   runAnalysis(st);
 }
@@ -280,7 +296,7 @@ async function runAnalysis(st) {
   finishReview(st);
   const crit = st.an.criticalPly;
   goto(crit || st.ply);
-  if (crit) $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  setTab(crit ? 'move' : 'game');
 }
 
 // ---------------------------------------------------------------- board
@@ -334,40 +350,51 @@ async function coachHere(st) {
   // 1) immediate: stored analysis for game moves
   let moveCard = '';
   const key = fen + '|' + st.variation.length;
-  if (st.chatKey !== key) { st.chatKey = key; st.chat = []; $('#chat').innerHTML = ''; }
+  if (st.chatKey !== key) { st.chatKey = key; st.chat = []; $('#chat').innerHTML = '<p class="small muted">Reading the position…</p>'; for (const id of MOVE_PANELS) $(id).scrollTop = 0; }
   if (gameMove) moveCard = moveHtml(gameMove, explainMove(gameMove), gameMove.isMine ? 'Your move' : 'Their move');
-  const bindBest = (mm) => { const btn = $('#engine [data-best]'); if (btn && mm) btn.onclick = () => playLine(st, { fen: mm.fenBefore, ucis: mm.best[0].uci.slice(0, 8) }); };
+  const bindBest = (mm) => { const btn = $('#tMove [data-best]'); if (btn && mm) btn.onclick = () => playLine(st, { fen: mm.fenBefore, ucis: mm.best[0].uci.slice(0, 8) }); };
   shapes(st, gameMove);
+  const none = varMove ? '' : st.ply === 0 ? '<p class="muted">Starting position. Step forward with ▶, or pick a move in the Moves tab.</p>'
+    : !st.an ? '<p class="small muted">The verdict on each move (and the best move) appears here when the game review finishes.</p>' : '';
   if (st.busy) {
-    $('#engine').innerHTML = moveCard + `<p class="small muted">${varMove ? 'Your move will be judged' : 'Live coaching starts'} when the game review finishes.</p>`;
+    const wait = `<p class="small muted">${varMove ? 'Your move will be judged' : 'Live coaching starts'} when the game review finishes.</p>`;
+    setPanels(moveCard ? moveCard + wait : none || wait, wait, wait);
+    if (!varMove) { $('#chat').innerHTML = wait; }
     bindBest(gameMove);
     if (!varMove) return;
-  } else { $('#engine').innerHTML = moveCard + (varMove ? '<p class="small muted">Thinking about your move…</p>' : '') + '<p class="small muted">Reading the position…</p>'; bindBest(gameMove); }
+  } else {
+    const reading = '<p class="small muted">Reading the position…</p>';
+    setPanels((moveCard || none) + (varMove ? '<p class="small muted">Thinking about your move…</p>' : ''), reading, reading);
+    bindBest(gameMove);
+  }
   // 2) live: engine on this position (+ the move that led here, if you played it)
   const s = strength();
   try {
     if (varMove && !varMove.judged) {
       const before = await lines(varMove.fenBefore, 3, s.live);
       const after = await lines(varMove.fenAfter, 3, s.live);
-      if (token !== st.token) return;
+      if (token !== st.token || R !== st) return;
       varMove.judged = judge({ fenBefore: varMove.fenBefore, uci: varMove.uci, infosBefore: before, infosAfter: after,
         phase: phaseFor(varMove.fenBefore, st.ply + st.variation.length), isMine: true });
     }
     const here = await lines(fen, 3, s.live);
     const nf = nullMoveFen(fen);
     const threat = nf ? (await lines(nf, 1, Math.round(s.live / 3)))[0] : null;
-    if (token !== st.token) return;
+    if (token !== st.token || R !== st) return;
     const pos = explainPosition(fen, here, threat, st.meta.color[0]);
     if (pos.whiteWin !== undefined) $('#evalbar .fill').style.height = `${pos.whiteWin}%`;
     const vm = varMove && varMove.judged;
     if (vm) shapes(st, vm);
     let pr = null;
     try { pr = pieceReport(fen, st.meta.color[0], here[0] && here[0].pv, here.map((l) => l.pv[0])); } catch (err) { console.warn('pieces', err); }
-    $('#engine').innerHTML = (vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried') : moveCard) + positionHtml(pos, here, fen) + piecesCardHtml(pr);
+    setPanels((vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried') : moveCard) || none,
+      positionHtml(pos, here, fen), pr ? piecesCardHtml(pr) : '<p class="small muted">No piece notes for this position.</p>');
+    const warn = pos.threats.some((t) => /threatens|in check/.test(t));
+    $('.tabs [data-tab="pos"]').innerHTML = warn ? 'Position <span class="warn" aria-label="threat">⚠</span>' : 'Position';
     bindBest(vm || gameMove);
     st.ctx = { fen, me: st.meta.color[0], here, threat, pos, pr, m: vm || gameMove, rating: st.meta.myRating };
     renderChat(st);
-  } catch (e) { if (token === st.token) $('#engine').insertAdjacentHTML('beforeend', `<p class="small">Engine error: ${esc(e.message)}</p>`); }
+  } catch (e) { if (token === st.token && R === st) $('#tPos').innerHTML = `<p class="small">Engine error: ${esc(e.message)}</p>`; }
 }
 
 function shapes(st, m) {
@@ -470,7 +497,6 @@ function playLine(st, line) {
   }
   st.queue = line.ucis.slice(1);
   pushMove(st, line.ucis[0], true);
-  $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function pushMove(st, uci, fromLine) {
   const fen = curFen(st), c = new Chess(fen);
@@ -491,8 +517,6 @@ function finishReview(st) {
   const phaseRows = ['opening', 'middlegame', 'endgame'].filter((p) => sm.phases[p]).map((p) => { const x = sm.phases[p];
     return `<tr><td>${p}</td><td class="n">${x.moves}</td><td class="n">${Math.round(x.spent)}s</td><td class="n">${x.errors}</td></tr>`; }).join('');
   $('#results').innerHTML = `
-    <div class="fig" id="graph"></div>
-    <div class="legend"><span><span class="dot d-inaccuracy"></span>Inaccuracy</span><span><span class="dot d-mistake"></span>Mistake</span><span><span class="dot d-blunder"></span>Blunder</span><span>Tap the graph to jump</span></div>
     <p class="headline"><b>${esc(sm.headline)}</b></p>
     <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}
     <h2>Key moments</h2>
@@ -501,14 +525,14 @@ function finishReview(st) {
       ${e.facts.map((f) => `<p>${esc(f)}</p>`).join('')}${e.better ? `<p><b>Better:</b> ${esc(e.better)}</p>` : ''}
       ${e.principle ? `<p class="small">${esc(e.principle.rule)}</p>` : ''}
       <button class="chip primary" data-ply="${m.ply}">Show on board</button></div>`).join('') : '<p>No move cost you 10% or more. Clean game.</p>'}
-    <h2>Moves</h2><div class="moves" id="moves"></div>
+    <div id="gameChat" class="chat"></div>`;
+  $('#movesExtra').innerHTML = `
     <h2>Time</h2>
     <p class="small">You finished with ${esc(fmtClock(sm.endClock))} against ${esc(fmtClock(sm.oppEndClock))}. ${sm.timePressureMoves ? `${sm.timePressureMoves} moves under time pressure, ${sm.timePressureErrors} of them errors.` : ''}</p>
     <table><tr><th>Phase</th><th class="n">Moves</th><th class="n">Time</th><th class="n">Errors</th></tr>${phaseRows}</table>
     ${mt.opening ? `<h2>Opening</h2><p class="small">${esc(mt.opening)} (${esc(mt.eco)}). The named line ends after ${esc(Math.ceil((mt.openingPly || 0) / 2))} moves; from there you were on your own.</p>` : ''}
-    <p class="small muted">${esc(an.depthNote || '')}. Every line shown comes from Stockfish on this phone.</p>
-    <div id="gameChat" class="chat"></div>`;
-  for (const b of document.querySelectorAll('#results [data-ply]')) b.onclick = () => { goto(+b.dataset.ply); $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    <p class="small muted">${esc(an.depthNote || '')}. Every line shown comes from Stockfish on this phone.</p>`;
+  for (const b of document.querySelectorAll('#results [data-ply]')) b.onclick = () => { goto(+b.dataset.ply); setTab('move'); };
   st.gameChat = [];
   renderGameChat(st, { ls, sm, mt });
   renderMoves(st);
@@ -525,7 +549,7 @@ function renderGameChat(st, data) {
     st.gameChat.push({ id: q.id, q: q.text, html: gameAnswer(q.id, { ...data, history: await patternCounts() }) });
     renderGameChat(st, data);
   };
-  for (const b of el.querySelectorAll('[data-ply]')) b.onclick = () => { goto(+b.dataset.ply); $('#board').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  for (const b of el.querySelectorAll('[data-ply]')) b.onclick = () => { goto(+b.dataset.ply); setTab('move'); };
 }
 async function patternCounts() {
   const all = (await db.all()).filter((x) => x.an && !x.meta.spectator && (!x.meta.player || x.meta.player.toLowerCase() === user().toLowerCase()));
@@ -561,7 +585,7 @@ function highlightMove(st) {
 function drawGraph(st) {
   const el = $('#graph'); const an = st.an || st.partial;
   if (!el || !an) return;
-  const W = el.clientWidth || 340, H = el.clientHeight || 150, L = 30, Rr = 6, T = 14, B = 18;
+  const W = el.clientWidth || 340, H = el.clientHeight || 150, L = 36, Rr = 6, T = 14, B = 18;
   const mine = an.whiteWins.map((w) => (w === null ? null : st.meta.color === 'white' ? w : 100 - w));
   const n = Math.max(1, st.fens.length - 1);
   const x = (i) => L + (W - L - Rr) * (i / n), y = (v) => T + (H - T - B) * (1 - v / 100);
@@ -613,6 +637,7 @@ function bindUI() {
   $('#bLast').onclick = () => R && goto(R.fens.length - 1);
   $('#bFlip').onclick = () => { if (!R) return; R.orientation = R.orientation === 'white' ? 'black' : 'white'; R.cg.set({ orientation: R.orientation }); $('#evalbar').classList.toggle('flipped', R.orientation === 'black'); };
   $('#bBack').onclick = () => R && goto(R.ply);
+  for (const b of document.querySelectorAll('.tabs [data-tab]')) b.onclick = () => setTab(b.dataset.tab);
   document.addEventListener('keydown', (e) => { if (!R || e.target.tagName === 'INPUT') return; if (e.key === 'ArrowLeft') $('#bPrev').click(); if (e.key === 'ArrowRight') $('#bNext').click(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !R && user()) checkLatest(); });
 }

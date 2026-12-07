@@ -70,6 +70,12 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
 - **Key moments, explained.** Each critical moment names the principle you broke
   (*First ask: what does my opponent want?*, *Passed pawns must be pushed*, …), says why
   it works, and gives you a checklist for spotting it at the board.
+- **The board stays on screen.** In a review the board is pinned at the top and the
+  analysis sits in tabs under it: *Move* (verdict and best move), *Position* (what's going
+  on, threats, engine lines; ⚠ when there's a threat), *Pieces* (placement and plan),
+  *Coach* (questions), *Game* (graph, game rating, key moments) and *Moves* (move list,
+  clock, opening). The tab you pick stays open as you step through the game. On an iPad
+  or in landscape, the tabs sit beside the board.
 - **A board that coaches you.** Move pieces for either side and every move is judged.
   You always see **the best move and why**: what it does, what your move left loose that
   it keeps safe, what comes next, and the line. A green arrow marks the best move, and
@@ -78,10 +84,10 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   f5 and brings your king toward the centre; next comes 57...Ke6, which attacks their
   rook." Every position also gets a "What's going on" panel: who's better and why, the
   opponent's threats, loose pieces, and the plan.
-- **Ask the coach, in the app.** Under the board, tap a question such as *Why is Kd2
+- **Ask the coach, in the app.** In the *Coach* tab, tap a question such as *Why is Kd2
   bad?*, *What should I have played?*, *What does my opponent want?*, *What are my
   options?* or *Show me the best line*. The answer appears right there, and
-  **▶ Play this line on the board** steps through it move by move. Below the game summary
+  **▶ Play this line on the board** steps through it move by move. In the *Game* tab
   you can also ask *What went wrong?*, *What should I practise?* and *How was my clock?*
 - **Piece placement and plans.** Every position gets a *Your pieces and plan* card. It
   shows your worst piece and where it belongs (for example "Knight on a6: on the rim.

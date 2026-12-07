@@ -22,7 +22,7 @@
    IDEA: a club analysis board with its scoresheet beside it.
    PICTURE: the board itself, full width at the top of every review.
    COLOUR and TYPE: walnut/maple board, ink text, engine green, status colours for errors; native iOS system type.
-   LAYOUT: one column for a phone, board first, then lessons, moves, clock. */
+   LAYOUT: review = board pinned on top, analysis in tabs under it (beside it on wide screens). */
 :root{color-scheme:light dark;--bg:#ffffff;--card:#f3f2ef;--line:#e3e1dc;--ink:#1d1b19;--muted:#6b6762;--accent:#1f7a4d;--series:#257de0;--series-fill:rgba(37,125,224,.13);--accent-ink:#fff;--blunder:#dc3c3d;--mistake:#f18a59;--inaccuracy:#fbb315;--best:#2f9e5f}
 @media (prefers-color-scheme:dark){:root{--bg:#161512;--card:#262421;--line:#3a3733;--ink:#ebe8e3;--muted:#a29e98;--accent:#5cb784;--series:#338ced;--series-fill:rgba(51,140,237,.2)}}
 *{box-sizing:border-box;min-width:0}
@@ -60,10 +60,9 @@ input[type=text]{font:inherit;font-size:16px;width:100%;padding:12px 14px;border
 #board{width:100%;aspect-ratio:1;position:relative}
 .controls{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px}
 .controls button{padding:10px 0;font-size:18px}
-.engine{margin-top:8px;font-size:14px;min-height:58px}
-.engine .ev{font-weight:700;font-variant-numeric:tabular-nums;margin-right:6px}
-.engine .ln{font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-wrap:anywhere;padding:3px 0;color:var(--muted)}
-.engine .ln:first-child{color:var(--ink)}
+.pos .ev{font-weight:700;font-variant-numeric:tabular-nums;margin-right:6px}
+.pos .ln{font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-wrap:anywhere;padding:3px 0;color:var(--muted)}
+.pos .ln:first-of-type{color:var(--ink)}
 .explore{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding:8px 12px;border-radius:12px;background:var(--card);font-size:14px}
 .progress{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:8px 0}
 .progress>div{height:100%;background:var(--accent);width:0;transition:width .2s}
@@ -105,6 +104,34 @@ details{margin-top:6px}details summary{cursor:pointer;color:var(--accent);font-s
 details ol,details ul{margin:6px 0;padding-left:20px}
 .ask{margin-top:8px;background:var(--bg);border:1px solid var(--line)}
 .headline{margin:14px 0 0;font-size:16px}
+/* review: the board stays on screen; the analysis lives in tabs below it (beside it on wide screens) */
+body.reviewing{height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
+body.reviewing main{flex:1;min-height:0;width:100%;display:flex;flex-direction:column;padding:6px 10px 0}
+body.reviewing header.top{display:none}
+#review:not(.hidden){flex:1;min-height:0;display:flex;flex-direction:column}
+.rtop{flex:none;width:100%;max-width:max(250px,calc(100dvh - 390px));margin:0 auto}
+.rhead{display:flex;align-items:center;gap:6px;font-size:14px;line-height:1.35}
+.rhead .back{font-size:30px;line-height:1;text-decoration:none;color:var(--ink);padding:0 10px 4px 2px;min-height:40px;display:flex;align-items:center}
+.rhead #ghead{flex:1}
+.rside{flex:1;min-height:0;display:flex;flex-direction:column}
+.tabs{flex:none;display:flex;gap:2px;margin-top:8px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:1 0 auto;background:none;border-radius:0;padding:8px 6px;min-height:42px;font-size:14px;color:var(--muted);border-bottom:3px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);font-weight:700;border-bottom-color:var(--accent)}
+.tabs .warn{color:var(--blunder)}
+.panels{flex:1;min-height:0;position:relative}
+.panel{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:2px 2px calc(24px + env(safe-area-inset-bottom))}
+.panel:not(.on){display:none}
+.panel>:first-child{margin-top:8px}
+#prog{flex:none;padding:4px 2px}
+#prog .progress{margin:4px 0}
+@media (min-width:760px) and (orientation:landscape){
+ body.reviewing main{max-width:1200px;padding-top:10px}
+ #review:not(.hidden){flex-direction:row;gap:20px}
+ .rtop{max-width:none;width:min(55vw,calc(100dvh - 140px));margin:0}
+ .rside{flex:1}
+ .tabs{margin-top:0}
+}
 /* coach chat */
 .chat .log{display:flex;flex-direction:column;gap:8px;margin:6px 0}
 .chat .q{align-self:flex-end;background:var(--accent);color:var(--accent-ink);padding:8px 12px;border-radius:16px 16px 4px 16px;max-width:85%;font-size:15px}
@@ -163,18 +190,35 @@ cg-board square.last-move{background-color:rgba(155,199,0,.41)}
 
   <!-- review -->
   <section id="review" class="hidden">
-    <div id="ghead"></div>
-    <div class="boardbox"><div id="evalbar" class="evalbar"><div class="fill" style="height:50%"></div></div><div id="board"></div></div>
-    <div class="controls">
-      <button id="bFirst" aria-label="Start">⏮</button><button id="bPrev" aria-label="Previous move">◀</button>
-      <button id="bNext" aria-label="Next move">▶</button><button id="bLast" aria-label="End">⏭</button>
-      <button id="bFlip" aria-label="Flip board">⇅</button>
+    <div class="rtop">
+      <div class="rhead"><a href="#" class="back" aria-label="Back to your games">‹</a><div id="ghead"></div></div>
+      <div class="boardbox"><div id="evalbar" class="evalbar"><div class="fill" style="height:50%"></div></div><div id="board"></div></div>
+      <div class="controls">
+        <button id="bFirst" aria-label="Start">⏮</button><button id="bPrev" aria-label="Previous move">◀</button>
+        <button id="bNext" aria-label="Next move">▶</button><button id="bLast" aria-label="End">⏭</button>
+        <button id="bFlip" aria-label="Flip board">⇅</button>
+      </div>
+      <div id="explore" class="explore hidden"><span id="exploreText">Exploring</span><button id="bBack" class="chip primary">Back to game</button></div>
     </div>
-    <div id="explore" class="explore hidden"><span id="exploreText">Exploring</span><button id="bBack" class="chip primary">Back to game</button></div>
-    <div id="engine" class="engine"></div>
-    <div id="chat" class="chat"></div>
-    <div id="prog" class="hidden"><div class="progress"><div id="progBar"></div></div><p id="progText" class="small muted" style="margin:0"></p></div>
-    <div id="results"></div>
+    <div class="rside">
+      <div class="tabs" role="tablist" aria-label="Analysis">
+        <button role="tab" data-tab="move">Move</button><button role="tab" data-tab="pos">Position</button><button role="tab" data-tab="pieces">Pieces</button>
+        <button role="tab" data-tab="coach">Coach</button><button role="tab" data-tab="game">Game</button><button role="tab" data-tab="moves">Moves</button>
+      </div>
+      <div id="prog" class="hidden"><div class="progress"><div id="progBar"></div></div><p id="progText" class="small muted" style="margin:0"></p></div>
+      <div class="panels">
+        <div id="tMove" class="panel" role="tabpanel" data-panel="move"></div>
+        <div id="tPos" class="panel" role="tabpanel" data-panel="pos"></div>
+        <div id="tPieces" class="panel" role="tabpanel" data-panel="pieces"></div>
+        <div id="chat" class="panel chat" role="tabpanel" data-panel="coach"></div>
+        <div class="panel" role="tabpanel" data-panel="game">
+          <div class="fig" id="graph"></div>
+          <div class="legend"><span><span class="dot d-inaccuracy"></span>Inaccuracy</span><span><span class="dot d-mistake"></span>Mistake</span><span><span class="dot d-blunder"></span>Blunder</span><span>Tap the graph to jump</span></div>
+          <div id="results"></div>
+        </div>
+        <div class="panel" role="tabpanel" data-panel="moves"><div class="moves" id="moves"></div><div id="movesExtra"></div></div>
+      </div>
+    </div>
   </section>
   <div id="toast" class="toast hidden" role="status"></div>
 </main>
