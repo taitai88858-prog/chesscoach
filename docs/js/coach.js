@@ -134,7 +134,7 @@ function describe(fen, uci) {
 function pieces(b, color) { return b.board().flat().filter((p) => p && (!color || p.color === color)); }
 function material(b, c) { return pieces(b, c).reduce((s, p) => s + VAL[p.type], 0); }
 
-function loose(b, color) { // pieces of `color` that can be won
+export function loose(b, color) { // pieces of `color` that can be won
   const out = [];
   for (const p of pieces(b, color)) {
     if (p.type === 'k') continue;

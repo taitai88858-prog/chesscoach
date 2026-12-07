@@ -7,7 +7,7 @@ import { Engine } from './engine.js';
 import { analyseGame, judge, numbered, sanLine, winPct, phaseFor } from './analysis.js';
 import { explainMove, explainPosition, lessons, summary, fmtClock, PRINCIPLES, THEME_NAME, label, coachPrompt,
   nullMoveFen, evalText } from './coach.js';
-import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext } from './chat.js';
+import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml } from './chat.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -327,11 +327,13 @@ async function coachHere(st) {
   const key = fen + '|' + st.variation.length;
   if (st.chatKey !== key) { st.chatKey = key; st.chat = []; $('#chat').innerHTML = ''; }
   if (gameMove) moveCard = moveHtml(gameMove, explainMove(gameMove), gameMove.isMine ? 'Your move' : 'Their move');
+  const bindBest = (mm) => { const btn = $('#engine [data-best]'); if (btn && mm) btn.onclick = () => playLine(st, { fen: mm.fenBefore, ucis: mm.best[0].uci.slice(0, 8) }); };
   shapes(st, gameMove);
   if (st.busy) {
     $('#engine').innerHTML = moveCard + `<p class="small muted">${varMove ? 'Your move will be judged' : 'Live coaching starts'} when the game review finishes.</p>`;
+    bindBest(gameMove);
     if (!varMove) return;
-  } else $('#engine').innerHTML = moveCard + (varMove ? '<p class="small muted">Thinking about your move…</p>' : '') + '<p class="small muted">Reading the position…</p>';
+  } else { $('#engine').innerHTML = moveCard + (varMove ? '<p class="small muted">Thinking about your move…</p>' : '') + '<p class="small muted">Reading the position…</p>'; bindBest(gameMove); }
   // 2) live: engine on this position (+ the move that led here, if you played it)
   const s = strength();
   try {
@@ -351,6 +353,7 @@ async function coachHere(st) {
     const vm = varMove && varMove.judged;
     if (vm) shapes(st, vm);
     $('#engine').innerHTML = (vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried') : moveCard) + positionHtml(pos, here, fen);
+    bindBest(vm || gameMove);
     st.ctx = { fen, me: st.meta.color[0], here, threat, pos, m: vm || gameMove, rating: st.meta.myRating };
     renderChat(st);
   } catch (e) { if (token === st.token) $('#engine').insertAdjacentHTML('beforeend', `<p class="small">Engine error: ${esc(e.message)}</p>`); }
@@ -358,7 +361,7 @@ async function coachHere(st) {
 
 function shapes(st, m) {
   const sh = [];
-  if (m && m.best[0] && m.best[0].uci[0] !== m.uci && (m.cls || m.drop >= 3)) {
+  if (m && m.best[0] && m.best[0].uci[0] !== m.uci && (m.cls || m.drop >= 3 || st.variation.length || m.isMine)) {
     const u = m.best[0].uci[0]; sh.push({ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: 'green' });
   }
   if (m && m.cls && m.reply && m.reply.uci[0]) { const u = m.reply.uci[0]; sh.push({ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: 'red' }); }
@@ -378,10 +381,13 @@ function userMove(st, orig, dest) {
 const TONE = { blunder: '✗ ', mistake: '✗ ', inaccuracy: '?! ', best: '★ ', good: '✓ ' };
 function moveHtml(m, e, who) {
   const p = e.principle;
+  const showBest = m.isMine || who !== 'Their move'; // your game moves, and every move you try
+  const bx = showBest ? bestExplain(m) : null;
+  const best = bx ? bestHtml(bx, m) : '';
+  const facts = bx && bx.isBest ? [] : e.facts; // the best-move box already says what it does
   return `<div class="verdict ${e.tone}"><div class="vhead"><b>${TONE[e.tone] || ''}${esc(e.verdict)}</b> · ${esc(who)} ${esc(label(m))} <span class="muted">${esc(e.swing)}</span></div>
-    ${e.facts.map((f) => `<p>${esc(f)}</p>`).join('')}
-    ${e.better ? `<p><b>Better:</b> ${esc(e.better)}</p>` : ''}
-    ${e.bestLine ? `<div class="line">${esc(e.bestLine)}</div>` : ''}
+    ${facts.map((f) => `<p>${esc(f)}</p>`).join('')}
+    ${best || (e.better ? `<p><b>Better:</b> ${esc(e.better)}</p>` : '')}
     ${p ? `<div class="principle"><div class="k">Principle</div><b>${esc(p.title)}</b><p>${esc(p.rule)}</p>
       <details><summary>Why it works · how to spot it</summary><p>${esc(p.why)}</p><ol>${p.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       <p><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></details></div>` : ''}

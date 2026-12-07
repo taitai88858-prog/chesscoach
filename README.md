@@ -70,10 +70,14 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
 - **Key moments, explained.** Each critical moment names the principle you broke
   (*First ask: what does my opponent want?*, *Passed pawns must be pushed*, …), says why
   it works, and gives you a checklist for spotting it at the board.
-- **A board that coaches you.** Move pieces for either side and every move is judged,
-  for example: "✗ Blunder: your opponent answers Bxa8, taking your rook for free. Better:
-  Rd8, it moves your rook out of danger." Every position gets a "What's going on" panel
-  covering who's better and why, the opponent's threats, loose pieces, and the plan.
+- **A board that coaches you.** Move pieces for either side and every move is judged.
+  You always see **the best move and why**: what it does, what your move left loose that
+  it keeps safe, what comes next, and the line. A green arrow marks the best move, and
+  **▶ Play the best move** puts it on the board. Example: "✗ Blunder, 56...f4: your
+  opponent answers Kxd4. Best was 56...Kf6 (85% vs 50%). Why: it protects your pawn on
+  f5 and brings your king toward the centre; next comes 57...Ke6, which attacks their
+  rook." Every position also gets a "What's going on" panel: who's better and why, the
+  opponent's threats, loose pieces, and the plan.
 - **Ask the coach, in the app.** Under the board, tap a question such as *Why is Kd2
   bad?*, *What should I have played?*, *What does my opponent want?*, *What are my
   options?* or *Show me the best line*. The answer appears right there, and

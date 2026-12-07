@@ -5,7 +5,7 @@
 // questions go to Claude Code there (your own subscription, no API key).
 import { Chess } from '../lib/chess.js';
 import { numbered, winPct } from './analysis.js';
-import { moveDoes, explainMove, evalText, label, PRINCIPLES, THEME_NAME, fmtClock } from './coach.js';
+import { moveDoes, explainMove, evalText, label, PRINCIPLES, THEME_NAME, fmtClock, loose } from './coach.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SIDE = { w: 'White', b: 'Black' };
@@ -14,11 +14,15 @@ const pct = (x) => `${Math.round(x)}%`;
 // Walk a line move by move and say what each move does, from your point of view.
 export function walk(fen, ucis, me, max = 6) {
   const b = new Chess(fen), steps = [];
+  let prevTo = null, prevCapture = false;
   for (const u of ucis.slice(0, max)) {
     const cur = b.fen(), side = b.turn();
-    const { d, words } = moveDoes(cur, u, side === me ? 'your' : 'their');
+    let { d, words } = moveDoes(cur, u, side === me ? 'your' : 'their');
     if (!d) break;
-    steps.push({ text: numbered(cur, [d.san]), who: side === me ? 'You' : 'They', words });
+    const recapture = !!d.captured && prevCapture && d.to === prevTo;
+    if (recapture) words = [`it takes back on ${d.to}`, ...words.filter((w) => !/^it takes /.test(w))];
+    steps.push({ text: numbered(cur, [d.san]), who: side === me ? 'You' : 'They', words, recapture });
+    prevTo = d.to; prevCapture = !!d.captured;
     b.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
   }
   return steps;
@@ -230,4 +234,52 @@ export function chatContext(ctx, meta) {
     return `${numbered(fen, sans)} (my chances ${mine(l, stm)}%)`;
   }).join(' | ')}`);
   return out.join('\n');
+}
+
+// ------------------------------------------------------------------ best move, explained
+// For any move (yours in the game, or one you try on the board): what Stockfish wanted
+// instead, and why, all from the engine line and board facts. Perspective: the mover.
+const PIECE = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+export function bestExplain(m) {
+  const best = m.best && m.best[0];
+  if (!best || !best.uci.length) return null;
+  const me = m.color[0];
+  const isBest = best.uci[0] === m.uci;
+  const { d, words } = moveDoes(m.fenBefore, best.uci[0], 'your');
+  if (!d) return null;
+  const why = words.slice(0, 3);
+  const steps = walk(m.fenBefore, best.uci, me, 6);
+  const later = steps.slice(1).filter((s) => s.who === 'You' && s.words.length && !s.recapture);
+  // pieces your move leaves hanging that the best move keeps safe
+  const sq = (fen) => new Set(loose(new Chess(fen), me).map((p) => p.square));
+  const afterYours = loose(new Chess(m.fenAfter), me), afterBest = sq(d.fenAfter);
+  const exposed = isBest ? [] : afterYours.filter((p) => p.square !== m.uci.slice(2, 4) && !afterBest.has(p.square)).slice(0, 2);
+  const played = isBest ? null : moveDoes(m.fenBefore, m.uci, 'your');
+  return { isBest, san: d.san, text: numbered(m.fenBefore, [d.san]), win: best.win, yourWin: m.winAfter, drop: m.drop,
+    why, later, steps, exposed: exposed.map((p) => `your ${PIECE[p.type]} on ${p.square}`), played,
+    alts: m.best.slice(1).filter((l) => l.uci[0] !== m.uci && best.win - l.win < 4).map((l) => l.san[0]),
+    line: { fen: m.fenBefore, ucis: best.uci.slice(0, 8) } };
+}
+
+export function bestHtml(b, m) {
+  if (!b) return '';
+  const bits = [];
+  if (b.isBest) {
+    bits.push(`<p><b>★ ${esc(b.text)} is Stockfish's top choice.</b>${b.why.length ? ` Why it works: ${esc(b.why.join(', and '))}.` : ''}</p>`);
+    if (b.later.length) bits.push(`<p>The idea: next comes ${esc(b.later[0].text)}, which ${esc(b.later[0].words[0].replace(/^it /, ''))}.</p>`);
+    if (b.alts.length) bits.push(`<p class="small muted">Also fine here: ${esc(b.alts.join(', '))}.</p>`);
+    return `<div class="best"><div class="k">Best move</div>${bits.join('')}</div>`;
+  }
+  const close = b.drop < 3;
+  bits.push(`<p><b>${close ? 'Stockfish slightly prefers' : 'Best was'} ${esc(b.text)}</b> <span class="muted">(${Math.round(b.win)}% for you, against ${Math.round(b.yourWin)}% after ${esc(m.san)})</span></p>`);
+  const why = [];
+  if (b.why.length) why.push(`it ${b.why.map((w) => w.replace(/^it /, '')).join(', and ')}`);
+  if (b.exposed.length) why.push(`after ${m.san}, ${b.exposed.join(' and ')} ${b.exposed.length > 1 ? 'are' : 'is'} loose; after ${b.san} ${b.exposed.length > 1 ? 'they are' : 'it is'} safe`);
+  if (b.later.length) why.push(`next comes ${b.later[0].text}, which ${b.later[0].words[0].replace(/^it /, '')}`);
+  if (why.length) bits.push(`<p><b>Why:</b> ${esc(why.join('; '))}.</p>`);
+  else bits.push('<p><b>Why:</b> it keeps your position more solid. The difference shows only deeper in the line below.</p>');
+  if (b.played && b.played.words.length && !close) bits.push(`<p class="small">Your ${esc(m.san)} ${esc(b.played.words.slice(0, 2).join(', and ').replace(/^it /, ''))}, but that wasn't the priority here.</p>`);
+  bits.push(`<ol class="walk">${b.steps.slice(0, 5).map((s) => `<li><b>${esc(s.text)}</b> <span class="muted">${esc(s.who)}</span>${s.words.length ? `: ${esc(s.words.slice(0, 2).join(', and '))}` : ''}</li>`).join('')}</ol>`);
+  bits.push('<button class="chip primary" data-best="1">▶ Play the best move on the board</button>');
+  return `<div class="best"><div class="k">Best move</div>${bits.join('')}</div>`;
 }
