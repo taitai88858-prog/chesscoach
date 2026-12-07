@@ -128,6 +128,13 @@ export const PRINCIPLES = {
     why: 'Knights are short-range pieces: their power depends on being close to the action. From a1 or h4 they barely reach it.',
     spot: ['Does this knight move go to the a- or h-file? Is there a central square instead?', 'If a knight must go to the rim, how will it come back?'],
     theme: 'quietMove' },
+  pawn_structure: {
+    title: 'Don\'t create pawn weaknesses for nothing',
+    rule: 'Isolated and doubled pawns are long-term targets. Accept one only for something concrete: open lines, active pieces or material.',
+    why: 'Pawns can\'t move backwards, so a weak pawn stays weak for the rest of the game, and in the endgame it is usually the first thing to fall.',
+    spot: ['Does this capture or push leave a pawn with no neighbours on the files next to it?', 'Would capturing with a different piece keep your pawns together?',
+      'If you accept the weakness, what do you get for it (an open file, a strong square, tempo)?'],
+    theme: 'endgame' },
   clock: {
     title: 'Bank time for the hard part',
     rule: 'Move quickly in familiar positions so you have time when the game gets critical. Aim to have a third of your time left at move 25.',

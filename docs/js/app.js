@@ -13,6 +13,7 @@ import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatCon
 import { pieceReport } from './pieces.js';
 import { strategyReport } from './strategy.js';
 import { studyPlan } from './study.js';
+import { principleCheck, brokenInGame, CATS } from './principles.js';
 import { ccGames, ccGame, ccExists } from './chesscom.js';
 
 const $ = (s) => document.querySelector(s);
@@ -550,14 +551,44 @@ function moveHtml(m, e, who, bd) {
   const bx = showBest ? bestExplain(m) : null;
   const best = bx ? bestHtml(bx, m) : '';
   const facts = bx && bx.isBest ? [] : e.facts; // the best-move box already says what it does
+  let pc = '', mainShown = false;
+  if (showBest) { const r = principlesHtml(m, e); pc = r.html; mainShown = r.covers; }
   const head = bd ? `<span class="nag" style="background:${bd.color}">${esc(bd.sym)}</span><b>${esc(m.deliveredMate ? 'Checkmate!' : bd.label)}</b>` : `<b>${TONE[e.tone] || ''}${esc(e.verdict)}</b>`;
   return `<div class="verdict ${e.tone}"><div class="vhead">${head} · ${esc(who)} ${esc(label(m))} <span class="muted">${esc(e.swing)}</span></div>
     ${bd && bd.why && !m.deliveredMate ? `<p><b>${esc(bd.why)}</b></p>` : ''}${mbHtml(m)}${facts.map((f) => `<p>${esc(f)}</p>`).join('')}
     ${best || (e.better ? `<p><b>Better:</b> ${esc(e.better)}</p>` : '')}
-    ${p ? `<div class="principle"><div class="k">Principle</div><b>${esc(p.title)}</b><p>${esc(p.rule)}</p>
+    ${pc}
+    ${p && !mainShown ? `<div class="principle"><div class="k">Principle</div><b>${esc(p.title)}</b><p>${esc(p.rule)}</p>
       <details><summary>Why it works · how to spot it</summary><p>${esc(p.why)}</p><ol>${p.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       <p><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></details></div>` : ''}
     ${e.clock ? `<p class="small">${esc(e.clock)}</p>` : ''}</div>`;
+}
+
+// Principles your move followed and broke, and what the best move does right.
+const PC_ICON = { bad: '✗', bent: '≈', ok: '✓' };
+function pcItem(x) {
+  const p = PRINCIPLES[x.key];
+  const more = x.status === 'bad' && p ? `<details><summary>The principle · how to spot it</summary><p>${esc(p.rule)}</p><p class="small">${esc(p.why)}</p><ol>${p.spot.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+    <p><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></details>` : '';
+  return `<li class="pc-${x.status}"><span class="pci">${PC_ICON[x.status]}</span><div><span class="pcat">${esc(CATS[x.cat] || x.cat)}</span> <b>${esc(x.title)}</b>
+    ${x.status === 'bent' ? '<span class="small muted">(bent, but the engine says it costs nothing here)</span>' : ''}<div class="small">${esc(x.why)}</div>${more}</div></li>`;
+}
+function principlesHtml(m, e) {
+  let mine = [], best = [];
+  try { mine = principleCheck(m); } catch { mine = []; }
+  const bu = m.best && m.best[0] && m.best[0].uci && m.best[0].uci[0];
+  if (bu && bu !== m.uci && m.drop >= 3) { try { best = principleCheck(m, bu); } catch { best = []; } }
+  const bad = mine.filter((x) => x.status === 'bad').slice(0, 4), bent = mine.filter((x) => x.status === 'bent').slice(0, 2), ok = mine.filter((x) => x.status === 'ok').slice(0, 3);
+  const broke = [...bad, ...bent];
+  if (!broke.length && !ok.length && !best.length) return { html: '', covers: false };
+  const bestSan = m.best[0].san && m.best[0].san[0];
+  return {
+    covers: bad.some((x) => x.key === e.principleKey),
+    html: `<div class="pcheck"><div class="k">Principles · ${esc(m.san)}</div>
+      ${broke.length ? `<div class="small"><b>Broken</b></div><ul>${broke.map(pcItem).join('')}</ul>` : ''}
+      ${ok.length ? `<div class="small" style="margin-top:6px"><b>${bad.length ? 'Followed (right idea, but see above)' : 'Followed'}</b></div><ul>${ok.map(pcItem).join('')}</ul>` : ''}
+      ${best.length ? `<div class="k" style="margin-top:8px">What ${esc(bestSan)} does right</div><ul>${best.slice(0, 3).map(pcItem).join('')}</ul>` : ''}</div>`,
+  };
 }
 
 function positionHtml(pos, here, fen, cloud) {
@@ -652,6 +683,10 @@ function finishReview(st) {
   const brill = found.length || missed.length ? `<div class="brill">
     ${found.map((m) => `<p><span class="nag" style="background:${BADGES.brilliant.color}">!!</span><b>Brilliant: ${esc(mn(m) + m.san)}!!</b> ${esc(st.badges[m.ply - 1].why)} <button class="chip primary" data-ply="${m.ply}">Show</button></p>`).join('')}
     ${missed.map(({ m, mb }) => `<p><span class="nag" style="background:${BADGES.brilliant.color};opacity:.55">!!</span><b>Missed brilliancy at move ${esc(m.moveNo)}:</b> ${esc(mn(m) + mb.san)} (giving up your ${esc(mb.piece)}) was best; you played ${esc(m.san)}. <button class="chip primary" data-ply="${m.ply}">Show</button></p>`).join('')}</div>` : '';
+  let broke = []; try { broke = brokenInGame(an).slice(0, 6); } catch { broke = []; }
+  const brokeHtml = broke.length ? `<h2>Principles ${mt.spectator ? 'White' : 'you'} broke</h2><table class="qtable ptable">
+    ${broke.map((b, i) => `<tr><td><button data-broke="${i}" class="pbtn"><span class="pcat">${esc(CATS[b.cat] || b.cat)}</span><br>${esc(b.title)}</button></td><td class="n">${b.plies.length}×</td><td class="n muted" style="white-space:nowrap">worst −${Math.round(b.lost)}%</td></tr>`).join('')}</table>
+    <p class="small muted" style="margin:4px 0 0">How many times, and the most winning chances one of those moves cost. Tap a row to step through the moves; the Move tab explains each one.</p>` : '';
   const gr = gameRating(an);
   const tiles = [['Game rating', ratingText(gr)], ['Accuracy', `${an.accuracy ?? '–'}%`], ['Errors', `${sm.counts.inaccuracy}·${sm.counts.mistake}·${sm.counts.blunder}`], ['Clock left', fmtClock(sm.endClock)]];
   const grNote = gr ? `<p class="small grnote">Engine game rating: in this game ${mt.spectator ? 'White' : 'you'} played like a <b>${esc(ratingText(gr).replace('~', ''))}</b> player${
@@ -665,7 +700,7 @@ function finishReview(st) {
   $('#results').innerHTML = `
     <p class="headline"><b>${esc(sm.headline)}</b></p>
     <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('')}</div>${grNote}${scale}${ccAcc}
-    ${quality}${brill}
+    ${quality}${brill}${brokeHtml}
     <h2>Key moments</h2>
     ${ls.length ? ls.map(({ m, e }, i) => `<div class="lesson ${m.cls || ''}"><h3>${i + 1}. ${esc(e.principle ? e.principle.title : e.verdict)}</h3>
       <div class="small muted">${esc(e.verdict)} · ${esc(label(m))} · ${esc(m.phase)} · ${esc(e.swing)}</div>
@@ -684,6 +719,10 @@ function finishReview(st) {
     const plies = an.moves.map((m, i) => (m.isMine && st.badges[i].key === b.dataset.badge ? i + 1 : 0)).filter(Boolean);
     if (!plies.length) { toast(mt.spectator ? 'White has none of those.' : 'You have none of those in this game.'); return; }
     goto(plies.find((p) => p > st.ply) || plies[0]);
+  };
+  for (const b of document.querySelectorAll('#results [data-broke]')) b.onclick = () => {
+    const plies = broke[+b.dataset.broke].plies;
+    goto(plies.find((p) => p > st.ply) || plies[0]); setTab('move');
   };
   st.gameChat = [];
   renderGameChat(st, { ls, sm, mt });

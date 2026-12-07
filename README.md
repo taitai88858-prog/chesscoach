@@ -90,6 +90,16 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   found and missed, with a button to each. Checked with real Stockfish on the Greek gift
   (Bxh7+) and Légal's trap (Nxe5, offering the queen): both get !!, and playing a quiet
   move instead is flagged as a missed brilliancy. Moves you try on the board get badges too.
+- **Which principle you broke, and why.** For each of your moves the *Move* tab lists the
+  principles it **broke** (✗), **bent** (≈: against the rule, but the engine says it cost nothing
+  here) and **followed** (✓), by category: tactics, opening, king safety, piece placement,
+  pawn structure, endgame, winning technique and clock. Each one comes with the concrete reason
+  ("Your queen comes out with 4 minor pieces still at home, and Nf6 would attack it",
+  "f7 pushed your passed pawn on f6; you played something else", "You spent 1.8s on this move
+  with 1:58 on your clock"), and a broken one opens to the rule, how to spot it, and puzzles to
+  practise it. When you missed the best move, *What f7 does right* lists the principles that
+  move follows. The *Game* tab adds **Principles you broke**: each principle, how many times,
+  and the costliest one; tap it to step through those moves.
 - **Brilliant and great move counts.** Every review's *Move quality* table always shows your
   brilliant (!!) and great (!) moves, even at zero. The games lists show them next to each
   reviewed game, and the home screen totals your brilliant moves, great moves and missed
