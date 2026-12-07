@@ -90,6 +90,11 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   found and missed, with a button to each. Checked with real Stockfish on the Greek gift
   (Bxh7+) and Légal's trap (Nxe5, offering the queen): both get !!, and playing a quiet
   move instead is flagged as a missed brilliancy. Moves you try on the board get badges too.
+- **Brilliant and great move counts.** Every review's *Move quality* table always shows your
+  brilliant (!!) and great (!) moves, even at zero. The games lists show them next to each
+  reviewed game, and the home screen totals your brilliant moves, great moves and missed
+  brilliancies over your last 30 reviewed games (Lichess and Chess.com together), with a
+  link to each.
 - **A board that coaches you.** Move pieces for either side and every move is judged.
   You always see **the best move and why**: what it does, what your move left loose that
   it keeps safe, what comes next, and the line. A green arrow marks the best move, and

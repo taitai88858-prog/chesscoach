@@ -29,7 +29,7 @@ export const STUDY = {
   ph_middlegame: { tip: 'Middlegame: before each move, check what your opponent threatens and what is loose. Then pick a plan from the pawn structure.', theme: 'middlegame' },
   ph_endgame: { tip: 'Endgame: activate your king and push passed pawns.', theme: 'endgame' },
 };
-const PHASE_NAME = { opening: 'Opening', middlegame: 'Middlegame (no named structure)', endgame: 'Endgame' };
+const PHASE_NAME = { opening: 'Opening', middlegame: 'Middlegame (no named structure)', endgame: 'Endgame with several pieces left' };
 
 // reviews: [{ id, meta: { color }, an: { moves } }], your own games only.
 export function studyPlan(reviews) {

@@ -225,7 +225,7 @@ async function renderGames(player, more = false, src = 'lichess') {
     const href = gameHash(g.id, player);
     return `<li><a href="${live ? `https://lichess.org/${esc(g.id)}` : esc(href)}"><span class="res ${mt.result}">${live ? 'Playing' : esc(cap(mt.result))}</span> ${esc(mt.color === 'white' ? '♔' : '♚')} vs ${esc(mt.opponent)} <span class="muted">(${esc(mt.oppRating ?? '?')})</span>
       <div class="muted small">${esc(mt.opening || 'Unknown opening')} · ${esc(mt.tc)} · ${esc(ago(mt.playedAt))}</div></a>
-      <span class="small ${sv ? '' : 'muted'}" style="text-align:right">${sv ? `${esc(sv.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(sv.an)))}</span>` : live ? '' : 'Review'}</span></li>`;
+      <span class="small ${sv ? '' : 'muted'}" style="text-align:right">${sv ? `${esc(sv.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(sv.an)))}</span>${starsHtml(sv)}` : live ? '' : 'Review'}</span></li>`;
   }).join('') : `<li class="muted small">No games found for ${esc(player)}.</li>`;
   $('#moreGames').classList.toggle('hidden', st.done || !st.games.length);
 }
@@ -261,13 +261,33 @@ async function checkLatest(src = source()) {
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function ago(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(ms).toLocaleDateString(); }
 
+// Your brilliant and great moves (and missed brilliancies) in a saved review, worked out once per review.
+const starCache = new Map();
+function stars(x) {
+  const key = x.id + ':' + (x.savedAt || 0);
+  if (starCache.has(key)) return starCache.get(key);
+  const r = { brilliant: [], great: [], missed: 0 };
+  try {
+    for (const m of x.an.moves) {
+      if (!m.isMine) continue;
+      const k = moveBadge(m, { book: !!(x.meta.openingPly && m.ply <= x.meta.openingPly) }).key;
+      if (k === 'brilliant' || k === 'great') r[k].push(m);
+      if (missedBrilliant(m)) r.missed++;
+    }
+  } catch { /* an old review without the move details */ }
+  starCache.set(key, r);
+  return r;
+}
+const starsHtml = (x) => { const s = stars(x), b = s.brilliant.length, g = s.great.length;
+  return b || g ? `<br><span class="stars">${b ? `<span class="nag" style="background:${BADGES.brilliant.color}">!!</span>${b} ` : ''}${g ? `<span class="nag" style="background:${BADGES.great.color}">!</span>${g}` : ''}</span>` : ''; };
+
 async function renderHistory() {
   const everything = (await db.all()).filter((x) => x.an).sort((a, b) => b.meta.playedAt - a.meta.playedAt);
   const isMine = (x) => !x.meta.spectator && (!x.meta.player || isMe(x.meta.player));
   const all = everything.filter(isMine);
   $('#savedCount').textContent = everything.length ? `(${everything.length})` : '';
   $('#history').innerHTML = everything.length ? everything.slice(0, 40).map((x) => `<li><a href="${esc(gameHash(x.id, x.meta.spectator || !isMine(x) ? x.meta.player || '' : null))}"><span class="res ${x.meta.result}">${esc(cap(x.meta.result))}</span> ${isMine(x) ? '' : esc(x.meta.player || '') + ' '}vs ${esc(x.meta.opponent)}
-    <div class="muted small">${String(x.id).startsWith('c') ? 'Chess.com · ' : ''}${esc(x.meta.opening || '')} · ${esc(new Date(x.meta.playedAt).toLocaleDateString())}</div></a><span class="small" style="text-align:right">${esc(x.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(x.an)))}</span></span></li>`).join('')
+    <div class="muted small">${String(x.id).startsWith('c') ? 'Chess.com · ' : ''}${esc(x.meta.opening || '')} · ${esc(new Date(x.meta.playedAt).toLocaleDateString())}</div></a><span class="small" style="text-align:right">${esc(x.an.accuracy ?? '–')}%<br><span class="muted">${esc(ratingText(gameRating(x.an)))}</span>${starsHtml(x)}</span></li>`).join('')
     : '<li class="muted small">Reviews you run are saved here, on this phone.</li>';
   // principles that keep costing you points
   const count = {};
@@ -281,6 +301,16 @@ async function renderHistory() {
     <p style="margin:0">In a typical game of your last ${form.games} reviews (the median, so one fluke game doesn't skew it), you played like a <b>${esc(ratingText(form).replace('~', ''))}</b> player, usually accurate to about ±${form.err} (on the Lichess rating scale)${avgR ? `. Your rating in those games: about ${avgR}` : ''}.</p>
     <p class="small muted" style="margin:8px 0 0">Game by game: ${last.map((x) => esc(ratingText(gameRating(x.an)))).join(' · ')}</p></div>`
     : all.length ? `<p class="small muted">Review ${5 - Math.min(4, all.length)} more of your games to see your form rating: the engine's estimate of the level you play at.</p>` : '';
+  const recent = all.slice(0, 30), st30 = recent.map((x) => ({ x, s: stars(x) }));
+  const nB = st30.reduce((a, { s }) => a + s.brilliant.length, 0), nG = st30.reduce((a, { s }) => a + s.great.length, 0), nM = st30.reduce((a, { s }) => a + s.missed, 0);
+  const shine = st30.flatMap(({ x, s }) => [...s.brilliant.map((m) => ({ x, m, k: 'brilliant' })), ...s.great.map((m) => ({ x, m, k: 'great' }))]).slice(0, 8);
+  const best = recent.length ? `<div class="card"><h3>Your brilliant and great moves</h3>
+    <div class="starsum">
+      <span><span class="nag" style="background:${BADGES.brilliant.color}">!!</span><b>${nB}</b> brilliant</span>
+      <span><span class="nag" style="background:${BADGES.great.color}">!</span><b>${nG}</b> great</span>
+      <span class="muted"><span class="nag" style="background:${BADGES.brilliant.color};opacity:.55">!!</span>${nM} missed brilliancies</span></div>
+    <p class="small muted" style="margin:0">In your last ${recent.length} reviewed game${recent.length === 1 ? '' : 's'} (Lichess and Chess.com). Brilliant: a good piece sacrifice. Great: the only move that keeps your advantage.${nM ? ' A missed brilliancy is a winning sacrifice you didn\'t play: open the game to see it.' : ''}</p>
+    ${shine.length ? `<p class="small" style="margin:8px 0 0">${shine.map(({ x, m, k }) => `<a href="${esc(gameHash(x.id))}@${m.ply}"><span class="nag" style="background:${BADGES[k].color}">${esc(BADGES[k].sym)}</span>${esc(m.moveNo)}${m.color === 'white' ? '.' : '...'}${esc(m.san)}</a> <span class="muted">vs ${esc(x.meta.opponent)}</span>`).join(' · ')}</p>` : ''}</div>` : '';
   let plan = '';
   const sp = all.length >= 3 ? studyPlan(all.slice(0, 30)) : null;
   if (sp && sp.buckets.length) {
@@ -291,9 +321,9 @@ async function renderHistory() {
       ${sp.buckets.slice(0, 3).map((b, i) => `<div class="lesson"><h3>${i + 1}. ${esc(b.name)}</h3>
         <div class="small muted">${b.errors} error${b.errors === 1 ? '' : 's'} in ${b.games} game${b.games === 1 ? '' : 's'}, each costing you about ${Math.round(b.lost / b.errors)}% winning chances</div>
         <p>${esc(b.tip || '')}</p>
-        <p class="small">${b.theme ? `<a href="https://lichess.org/training/${esc(b.theme)}">Practise: puzzles on this</a> · ` : ''}<a href="#g-${esc(b.worst.id)}@${b.worst.ply}">Your costliest moment: ${esc(b.worst.moveNo)}${b.worst.color === 'white' ? '.' : '...'}${esc(b.worst.san)} (−${Math.round(b.worst.drop)}%)</a></p></div>`).join('')}`;
+        <p class="small">${b.theme ? `<a href="https://lichess.org/training/${esc(b.theme)}">Practise: puzzles on this</a> · ` : ''}<a href="${esc(gameHash(b.worst.id))}@${b.worst.ply}">Your costliest moment: ${esc(b.worst.moveNo)}${b.worst.color === 'white' ? '.' : '...'}${esc(b.worst.san)} (−${Math.round(b.worst.drop)}%)</a></p></div>`).join('')}`;
   } else if (all.length) plan = `<p class="small muted">Review ${3 - all.length} more of your games to get your study plan: where your winning chances actually go.</p>`;
-  $('#patterns').innerHTML = trend + plan + (top.length ? `<h2>Principles to work on</h2>` : '') + top.map(([k, n]) => {
+  $('#patterns').innerHTML = trend + best + plan + (top.length ? `<h2>Principles to work on</h2>` : '') + top.map(([k, n]) => {
     const p = PRINCIPLES[k];
     return `<div class="card"><h3>${esc(p.title)}</h3><p class="small muted" style="margin:0 0 6px">Key lesson in ${n} of your last ${Math.min(all.length, 30)} games</p>
       <p style="margin:0">${esc(p.rule)}</p><p class="small" style="margin:8px 0 0"><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></div>`;
@@ -612,7 +642,7 @@ function finishReview(st) {
   const cnt = (mine) => { const c = {}; an.moves.forEach((m, i) => { if (m.isMine === mine) c[st.badges[i].key] = (c[st.badges[i].key] || 0) + 1; }); return c; };
   const cMe = cnt(true), cOpp = cnt(false);
   const quality = `<h2>Move quality</h2><table class="qtable"><tr><th></th><th></th><th class="n">${mt.spectator ? 'White' : 'You'}</th><th class="n">${mt.spectator ? 'Black' : 'Them'}</th></tr>
-    ${BADGE_ORDER.filter((k) => cMe[k] || cOpp[k]).map((k) => `<tr><td><span class="nag" style="background:${BADGES[k].color}">${esc(BADGES[k].sym)}</span></td>
+    ${BADGE_ORDER.filter((k) => k === 'brilliant' || k === 'great' || cMe[k] || cOpp[k]).map((k) => `<tr><td><span class="nag" style="background:${BADGES[k].color}">${esc(BADGES[k].sym)}</span></td>
       <td><button data-badge="${k}">${esc(BADGES[k].label)}</button></td><td class="n">${cMe[k] || 0}</td><td class="n">${cOpp[k] || 0}</td></tr>`).join('')}</table>
     <p class="small muted" style="margin:4px 0 0">Tap a row to step through ${mt.spectator ? 'White' : 'your'} moves of that kind on the board.</p>`;
   // brilliancies: the ones you found, and the ones you missed

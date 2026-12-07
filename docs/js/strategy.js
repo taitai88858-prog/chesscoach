@@ -205,7 +205,7 @@ function endgame(s, me, fen) {
     }
   }
   if (!out.key) {
-    out.key = 'endgame'; out.name = 'Endgame'; out.theme = 'endgame';
+    out.key = 'endgame'; out.name = 'Mixed-piece endgame'; out.theme = 'endgame';
     out.theory = ['Activate your king: in the endgame it is a fighting piece.', 'Passed pawns must be pushed (yours) or blockaded (theirs).'];
   }
   if (ahead) out.tips.push('You are ahead in material: trade pieces, not pawns. Every piece trade brings you closer to a simple win.');
