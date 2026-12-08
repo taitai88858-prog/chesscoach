@@ -12,7 +12,7 @@ import { gameRating, formRating, ratingText } from './gamerating.js';
 import { moveBadge, BADGES, BADGE_ORDER, missedBrilliant } from './coach.js';
 import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml, piecesCardHtml, strategyHtml } from './chat.js';
 import { pieceReport } from './pieces.js';
-import { pieceValues, moveValues, alternatives, continuation, pieceName } from './values.js';
+import { pieceValues, moveValues, alternatives, continuation, pieceName, sacrifice, PNAME } from './values.js';
 import { strategyReport } from './strategy.js';
 import { studyPlan } from './study.js';
 import { principleCheck, brokenInGame, CATS } from './principles.js';
@@ -623,8 +623,8 @@ function strategicHtml(m, who) {
     const a = mvd.p, b = mvd.q, w = whyTxt(b);
     const target = mv.theirs.find((x) => x.q.hanging && !x.p.hanging);
     const verb = mvd.d >= 0.25 ? 'gets better' : mvd.d <= -0.25 ? (good && (target || mv.captured) ? 'gives up a better square for a concrete reason' : 'gets worse') : 'stays about the same';
-    const sq = (x, ww) => (x.mob !== null ? `${x.mob} safe squares${ww ? `, ${ww}` : ''}` : ww);
-    const pa = sq(a, whyTxt(a)), pb = sq(b, w);
+    const sq = (x, ww) => (x.mob !== null ? `${x.mob} safe square${x.mob === 1 ? '' : 's'}${ww ? `, ${ww}` : ''}` : ww);
+    const pa = sq(a, a.why.filter((r) => !/safe square|^attacked/.test(r) && !b.why.includes(r)).slice(0, 2).join(', ')), pb = sq(b, w);
     items.push(`${cap(mine)} ${NAMEV[a.type]} ${verb}: ${a.square} ${vtxt(a)}${pa ? ` (${pa})` : ''} → ${b.square} ${vtxt(b)}${pb ? ` (${pb})` : ''}.${b.hanging ? ` Careful: there it is ${b.why[b.why.length - 1]}.` : ''}`);
   }
   if (mv.captured) items.push(`It takes ${theirs} ${pieceName(mv.captured.p)} (worth ${vtxt(mv.captured.p)} there).`);
@@ -639,13 +639,36 @@ function strategicHtml(m, who) {
   const caveat = m.cls && loose ? 'But activity never pays for a loose piece: check what can be taken first.' : '';
   const alts = good && (m.isBest || m.drop < 2) ? alternatives(m) : [];
   const cont = good ? continuation(m) : null;
-  if (!items.length && !alts.length && !cont) return '';
+  let sac = null; try { sac = sacrifice(m); } catch (err) { console.warn('sacrifice', err); }
+  const sacH = sac ? sacHtml(sac, m, mine, theirs) : '';
+  if (!items.length && !alts.length && !cont && !sacH) return '';
   return `<div class="pcheck strat-move"><div class="k">${good ? 'The strategy' : 'What it changed on the board'} · ${esc(m.san)}</div>
-    ${items.length ? `<ul class="plist">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${sacH}${items.length ? `<ul class="plist">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     <p class="small"><b>Piece activity</b>, compared with the textbook count: ${mine} pieces ${sign(a.meBefore)} → ${sign(a.meAfter)}, ${theirs === 'their' ? 'theirs' : 'yours'} ${sign(a.themBefore)} → ${sign(a.themAfter)}. ${esc(verdict)}${caveat ? ` <b>${esc(caveat)}</b>` : ''}</p>
     ${alts.length ? `<div class="small" style="margin-top:6px"><b>Why the other moves are worse</b> (Stockfish)</div><ul class="plist">${alts.map((x) => `<li>${esc(x.line)} → ${esc(x.win)}% for ${mine === 'your' ? 'you' : 'them'}</li>`).join('')}</ul>` : ''}
     ${cont ? `<p class="small"><b>How it goes on</b> (Stockfish): ${esc(cont)}</p>` : ''}
     <p class="small muted" style="margin:4px 0 0">Values are rough, from the board (safe squares, outposts, open files, passed pawns), not Stockfish: a rook is 5 on average, more when active.</p></div>`;
+}
+const SWAP = { you: 'they', they: 'you', your: 'their', their: 'your', yours: 'theirs', theirs: 'yours' };
+const swapWho = (t) => t.replace(/\b(you|they|your|their|yours|theirs)\b/gi, (w) => { const r = SWAP[w.toLowerCase()]; return w[0] === w[0].toUpperCase() ? cap(r) : r; });
+// Material given for something else, along Stockfish's line.
+function sacHtml(x, m, mine, theirs) {
+  const list = (ps, owner) => ps.map((p) => `${owner} ${PNAME[p.type]} on ${p.square}`).join(' and ');
+  const tb = (ps) => ps.map((p) => ({ p: 1, n: 3, b: 3, r: 5, q: 9 })[p.type]).join('+');
+  const forced = x.gave.some((p) => p.attacked);
+  const you = mine === 'your' ? 'you' : 'they';
+  const what = x.kind === 'exchange sacrifice' ? 'the exchange' : 'material';
+  const title = forced ? `Giving up ${what}: ${list(x.gave, mine)} for ${list(x.got, theirs) || 'nothing'}`
+    : `${cap(x.kind)}: ${list(x.gave, mine)} for ${list(x.got, theirs) || 'no material'}`;
+  const pts = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(v % 1 ? 1 : 0)}`;
+  const verdict = !m.cls && m.drop >= 5 ? `Stockfish says it's playable but costs a little: ${Math.round(m.winBefore)}% → ${Math.round(m.winAfter)}%.`
+    : !m.cls ? `Stockfish says it's fine: ${Math.round(m.winBefore)}% → ${Math.round(m.winAfter)}% for ${mine === 'your' ? 'you' : 'them'}, so ${you} get enough back.`
+    : `Stockfish says it isn't enough: ${Math.round(m.winBefore)}% → ${Math.round(m.winAfter)}%.`;
+  return `<div class="sac"><p><b>${esc(title)}.</b> Stockfish expects ${esc(x.line)}.</p>
+    ${forced ? `<p class="small">${esc(cap(list(x.gave.filter((p) => p.attacked), mine)))} was already attacked before this move.${x.saves.length ? ` ${x.saves[0].win - m.winAfter >= 5 ? 'Saving it was better' : 'Saving it scores about the same'}: ${esc(x.saves[0].line)} → ${esc(x.saves[0].win)}% (${esc(Math.round(m.winAfter))}% after ${esc(m.san)}).` : ''}</p>` : ''}
+    <p class="small">Textbook count: ${esc(tb(x.got) || '0')} for ${esc(tb(x.gave))}, so ${esc(pts(x.net))}. Valued where they stood: ${esc(pts(x.real))}.</p>
+    ${x.comp.length ? `<div class="small"><b>What ${you} get for it</b> (after ${esc(x.line.split(' ').slice(-1)[0])})</div><ul class="plist">${x.comp.map((c) => `<li>${esc(mine === 'your' ? c : swapWho(c))}</li>`).join('')}</ul>` : ''}
+    <p class="small"><b>${esc(verdict)}</b></p></div>`;
 }
 const NAMEV = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const r1 = (x) => Math.round(x * 10) / 10;

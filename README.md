@@ -153,6 +153,11 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   on the board: which pieces got better or worse placed, which became loose, and how
   active each army is. For good moves it also shows why the other candidates fail (Stockfish's
   next-best lines and the reply that punishes them) and how the game goes on.
+- **Sacrifices explained.** When Stockfish's line has you giving up material (a pawn, the
+  exchange, a piece), the Move tab says what goes for what, what each piece was worth where it
+  stood, whether it was already attacked (and what saving it would score), what you get in
+  return (development, their king in the centre, colour complexes, the bishop pair, passed
+  pawns, more active pieces) and whether Stockfish thinks that is enough.
 - **What your pieces are worth right now.** The Strategy tab values every piece from where
   it stands: the textbook value (pawn 1, knight 3, bishop 3, rook 5, queen 9) adjusted for
   safe squares, outposts, open files, the 7th rank, passed, isolated or doubled pawns and bad
