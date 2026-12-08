@@ -91,8 +91,9 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   (Bxh7+) and Légal's trap (Nxe5, offering the queen): both get !!, and playing a quiet
   move instead is flagged as a missed brilliancy. Moves you try on the board get badges too.
 - **Judged at your level, like Chess.com's Game Review.** By default a move is judged by how much it
-  changes the winning chances a player *of your rating* really has, not a perfect engine (Settings:
-  "Judge my moves"). The curve is fitted on 6,271 analysed Lichess games: below about 1000, a +3
+  changes the winning chances a player *of your rating* really has, not a perfect engine (the **Coach level**, in Settings
+  and on every review's *Game* tab: My rating, a fixed level from Beginner (Chess.com 400) to Expert
+  (Chess.com 2100), or Engine for perfect play; switching re-judges the game at once). The curve is fitted on 6,271 analysed Lichess games: below about 1000, a +3
   position scores clearly less often than the Lichess formula assumes, so engine nuances stop being
   called mistakes while a hung piece still is. Chess.com ratings are converted (+300 at club level,
   0 at the top). Accuracy and game rating stay on the Lichess scale. When your move was an error and

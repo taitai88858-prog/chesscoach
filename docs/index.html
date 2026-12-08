@@ -105,6 +105,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .pc-bad .pci{background:var(--blunder)}.pc-bent .pci{background:var(--inaccuracy);color:#1d1b19}.pc-ok .pci{background:var(--best)}
 .pcat{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 5px;white-space:nowrap}
 .principle,.best{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.levelpick{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:12px}.levelpick select{flex:1;min-width:0;font-size:16px;padding:8px;border-radius:10px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 .best .easy{border-left:3px solid var(--best);padding:4px 0 4px 10px}
 .best ol.walk{margin:6px 0;padding-left:22px}.best li{margin:3px 0}
 .pieces{border-left-color:var(--series)}.strat{border-left-color:#8a5cc2}.strat ul{margin:6px 0;padding-left:20px}.strat li{margin:3px 0}ul.plist{list-style:none;padding-left:0;margin:6px 0}ul.plist li{margin:4px 0}
@@ -205,9 +206,9 @@ cg-board square.last-move{background-color:rgba(155,199,0,.41)}
       <label class="row" style="justify-content:space-between"><span>Start the review automatically when a game finishes</span><input id="autoReview" type="checkbox" style="flex:none;width:24px;height:24px"></label>
       <label class="row" style="justify-content:space-between"><span>Analysis strength</span>
         <select id="strength" style="flex:none;font-size:16px;padding:8px;border-radius:10px"><option value="quick">Quick (~1 min)</option><option value="thorough">Thorough (~3 min)</option></select></label>
-      <label class="row" style="justify-content:space-between"><span>Judge my moves</span>
-        <select id="level" style="flex:none;font-size:16px;padding:8px;border-radius:10px"><option value="me">At my level</option><option value="engine">Engine standard</option></select></label>
-      <p class="muted" style="margin:0">“At my level” works like Chess.com's Game Review: a move is judged by how much it changes the chances a player of your rating really has from that position, so small engine nuances stop counting as mistakes. Accuracy and game rating don't change.</p>
+      <label class="stack" style="gap:6px"><span>Coach level: who judges your moves</span>
+        <select id="level" style="font-size:16px;padding:10px;border-radius:10px;width:100%"></select></label>
+      <p class="muted" style="margin:0">Like choosing a Chess.com bot. “My rating” judges each game at your rating in that game, like Chess.com's Game Review: small engine nuances stop counting as mistakes. Pick a higher level to be judged more strictly, or Engine for perfect play. You can also change it from any review. Accuracy and game rating don't change.</p>
       <p class="muted" style="margin:0">Keep this app open while a review runs: iPhone pauses pages in the background.</p>
     </div>
     <div class="card stack small">

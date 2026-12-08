@@ -26,9 +26,21 @@ const LS = {
 const STRENGTH = { quick: { nodes: 120000, deep: 800000, live: 500000 }, thorough: { nodes: 400000, deep: 2500000, live: 1200000 } };
 const strength = () => STRENGTH[LS.get('strength', 'quick')] || STRENGTH.quick;
 // Judge moves at the player's level (default) or by the engine standard (Lichess win%).
-const levelOn = () => LS.get('level', 'me') !== 'engine';
+// Coach level: 'me' (the player's rating in that game), a fixed level (a Lichess rating), or 'engine'.
+const LEVELS = [['Beginner', 400], ['Novice', 600], ['Improving', 800], ['Club player', 1000], ['Intermediate', 1200],
+  ['Strong club', 1500], ['Advanced', 1800], ['Expert', 2100]].map(([name, cc]) => ({ name, cc, li: toLichessRating(cc) }));
+const levelSetting = () => { const v = String(LS.get('level', 'me')); return v === 'engine' || /^\d{3,4}$/.test(v) ? v : 'me'; };
 const levelRating = (meta, id) => { const r = meta && meta.myRating; return r ? (String(id).startsWith('c') ? toLichessRating(r) : r) : null; };
-const kFor = (meta, id) => { const r = levelOn() && levelRating(meta, id); return r ? levelK(r) : LICHESS_K; };
+const kFor = (meta, id) => {
+  const v = levelSetting();
+  if (v === 'engine') return LICHESS_K;
+  if (v !== 'me') return levelK(+v);
+  const r = levelRating(meta, id); return r ? levelK(r) : LICHESS_K;
+};
+const levelOptions = (auto = 'My rating (automatic)') => { const v = levelSetting();
+  return [`<option value="me"${v === 'me' ? ' selected' : ''}>${esc(auto)}</option>`,
+    ...LEVELS.map((l) => `<option value="${l.li}"${v === String(l.li) ? ' selected' : ''}>${esc(l.name)} · Chess.com ${l.cc} · Lichess ${l.li}</option>`),
+    `<option value="engine"${v === 'engine' ? ' selected' : ''}>Engine (perfect play)</option>`].join(''); };
 const lvCache = new Map();
 function lvAn(x) { // a saved review, judged at its player's level
   const k = kFor(x.meta, x.id), key = `${x.id}:${x.savedAt || 0}:${k}`;
@@ -217,7 +229,7 @@ async function renderHome(player, src = source()) {
   for (const b of sw.querySelectorAll('[data-add]')) b.onclick = () => { $('#userChip').click(); $(b.dataset.add === 'chesscom' ? '#ccInput' : '#userInput').focus(); };
   $('#autoReview').checked = LS.get('autoReview', true);
   $('#strength').value = LS.get('strength', 'quick');
-  $('#level').value = LS.get('level', 'me');
+  $('#level').innerHTML = levelOptions();
   renderBridge();
   const mine = player.toLowerCase() === meOn(src).toLowerCase();
   $('#latest').classList.toggle('hidden', !mine);
@@ -393,7 +405,7 @@ async function openReview(id, player, startPly = null) {
   st.ply = st.fens.length - 1;
   renderMoves(st);
   setTab('game');
-  if (saved && saved.an) { st.an = relevel(saved.an, st.k); finishReview(st); goto(startPly ?? st.ply); if (startPly !== null) setTab('move'); return; }
+  if (saved && saved.an) { st.raw = saved.an; st.an = relevel(st.raw, st.k); finishReview(st); goto(startPly ?? st.ply); if (startPly !== null) setTab('move'); return; }
   $('#results').innerHTML = '<p class="small muted">The game summary, key moments and your game rating appear here when the review finishes. You can already step through the moves.</p>';
   goto(st.ply);
   runAnalysis(st);
@@ -725,8 +737,14 @@ function finishReview(st) {
   const acc = st.game.accuracies, oc = mt.color === 'white' ? 'black' : 'white';
   const ccAcc = acc && acc[mt.color] !== undefined ? `<p class="small">Chess.com's own Game Review: ${esc(Math.round(acc[mt.color] * 10) / 10)}% accuracy for ${mt.spectator ? 'White' : 'you'}, ${esc(Math.round(acc[oc] * 10) / 10)}% for ${esc(mt.spectator ? 'Black' : mt.opponent)} <span class="muted">(Chess.com uses its own accuracy formula, so the two numbers won't match)</span>.</p>` : '';
   const scale = st.game.source === 'chesscom' && gr ? '<p class="small muted">The game rating is on the Lichess scale. At club level Lichess ratings usually run higher than Chess.com ratings, so compare it with care.</p>' : '';
-  const lr = st.k !== LICHESS_K ? levelRating(mt, st.id) : null;
-  const levelNote = lr ? `<p class="small muted">Moves judged <b>at ${mt.spectator ? 'this player\'s' : 'your'} level</b>: by the winning chances players rated about ${esc(Math.round(lr / 50) * 50)} on Lichess really have from each position${String(st.id).startsWith('c') ? ` (Chess.com ${esc(mt.myRating)} is about Lichess ${esc(Math.round(lr / 50) * 50)})` : ''}, like Chess.com's Game Review. Switch to the engine standard in Settings.</p>` : '';
+  const lv = levelSetting(), cc = String(st.id).startsWith('c'), lr = levelRating(mt, st.id), fixed = LEVELS.find((l) => String(l.li) === lv);
+  const autoLabel = `${mt.spectator ? 'Player\'s' : 'My'} rating${mt.myRating ? ` (${cc ? 'Chess.com' : 'Lichess'} ${mt.myRating})` : ''}`;
+  const levelWhy = lv === 'engine' ? 'Judged by the engine standard: perfect play, so every engine nuance counts.'
+    : fixed ? `Judged as a coach for a ${fixed.name.toLowerCase()} (Chess.com ${fixed.cc}, Lichess ${fixed.li}): a move counts as a mistake when it costs the winning chances a player at that level really has.`
+    : lr ? `Judged at ${mt.spectator ? 'this player\'s' : 'your'} level: by the winning chances players rated about ${Math.round(lr / 50) * 50} on Lichess really have from each position${cc ? ` (Chess.com ${mt.myRating} is about Lichess ${Math.round(lr / 50) * 50})` : ''}, like Chess.com's Game Review.`
+    : 'No rating for this game, so the engine standard is used.';
+  const levelNote = `<div class="levelpick"><label class="row"><b class="small" style="flex:none">Coach level</b><select id="levelPick" aria-label="Coach level">${levelOptions(autoLabel)}</select></label>
+    <p class="small muted" style="margin:6px 0 0">${esc(levelWhy)} Higher levels are stricter. Accuracy and game rating don't change.</p></div>`;
   const phaseRows = ['opening', 'middlegame', 'endgame'].filter((p) => sm.phases[p]).map((p) => { const x = sm.phases[p];
     return `<tr><td>${p}</td><td class="n">${x.moves}</td><td class="n">${Math.round(x.spent)}s</td><td class="n">${x.errors}</td></tr>`; }).join('');
   $('#results').innerHTML = `
@@ -751,6 +769,12 @@ function finishReview(st) {
     const plies = an.moves.map((m, i) => (m.isMine && st.badges[i].key === b.dataset.badge ? i + 1 : 0)).filter(Boolean);
     if (!plies.length) { toast(mt.spectator ? 'White has none of those.' : 'You have none of those in this game.'); return; }
     goto(plies.find((p) => p > st.ply) || plies[0]);
+  };
+  $('#levelPick').onchange = (e) => { // re-judge this game at the chosen level, right away
+    LS.set('level', e.target.value); lvCache.clear();
+    st.k = kFor(st.meta, st.id); setViewK(st.k); st.an = relevel(st.raw, st.k);
+    const ply = st.ply; finishReview(st); goto(ply);
+    toast('Coach level changed: this game is re-judged.');
   };
   for (const b of document.querySelectorAll('#results [data-broke]')) b.onclick = () => {
     const plies = broke[+b.dataset.broke].plies;
