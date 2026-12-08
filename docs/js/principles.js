@@ -115,7 +115,7 @@ function check(m, f, played) {
 
   // ---------------- opening
   if (opening && !f.captured) {
-    const und = undeveloped(B, side);
+    const und = undeveloped(B, side), ksq0 = kingSq(B, side);
     if ('nb'.includes(piece) && rk(from) === homeRank(side)) add('opening', 'ok', 'develop', null, `It develops your ${NAME[piece]}.`);
     if (f.castle) add('opening', 'ok', 'castle', null, 'It castles: your king is safe and your rook joins the game.');
     if (piece === 'p' && ['d4', 'e4', 'd5', 'e5', 'c4', 'c5', 'f4', 'f5'].includes(to) && 'cdef'.includes(from[0])) add('opening', 'ok', 'centre', null, `It puts a pawn on ${to}, fighting for the centre.`);
@@ -124,8 +124,9 @@ function check(m, f, played) {
         const tempo = tempoOn(A, to, opp);
         if (played) add('opening', tempo ? 'bad' : soft, 'queen_early', null, `Your queen comes out with ${und.length} minor pieces still at home${tempo ? `, and ${tempo} would attack it while developing` : ''}.`);
       }
-      if ('nb'.includes(piece) && rk(from) !== homeRank(side) && und.length >= 2 && !looseB.includes(from) && played)
-        add('opening', soft, 'develop', 'Don\'t move the same piece twice in the opening', `Your ${NAME[piece]} moves again while ${und.map((s) => `the ${NAME[B.get(s).type]} on ${s}`).join(', ')} ${und.length > 1 ? 'are' : 'is'} still at home.`);
+      const uncastled = !castled(ksq0, side) && castleRights(m.fenBefore, side);
+      if ('nb'.includes(piece) && rk(from) !== homeRank(side) && (und.length >= 2 || (und.length && uncastled)) && !looseB.includes(from) && !f.check && played)
+        add('opening', soft, 'develop', 'Don\'t move the same piece twice in the opening', `Your ${NAME[piece]} moves again while ${und.map((s) => `the ${NAME[B.get(s).type]} on ${s}`).join(', ')} ${und.length > 1 ? 'are' : 'is'} still at home${uncastled ? ' and your king hasn\'t castled' : ''}.`);
       if ('nb'.includes(piece) && rk(to) === homeRank(side) && rk(from) !== homeRank(side) && !looseB.includes(from) && played)
         add('opening', soft, 'develop', 'Don\'t undevelop', `Your ${NAME[piece]} goes back to ${to}, its starting rank.`);
       if (piece === 'p' && 'ah'.includes(from[0]) && und.length >= 2 && played)

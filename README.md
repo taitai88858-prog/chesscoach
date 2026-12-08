@@ -151,11 +151,14 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   and a link straight to your costliest moment there.
 - **Game rating and form rating.** Each review shows your rating and rating change, plus
   an engine *game rating*: the rating you played at in that game. The home screen shows
-  your *form rating*: the median over your last 10 reviews (at least 5). Both come from a
+  your *form rating*: your last 10 reviews (at least 5) taken together. Both come from a
   model fitted on 8,600 analysed Lichess blitz games. It uses only the quality of your own
-  moves: accuracy, centipawn loss and the rate of blunders and mistakes. On players held
-  out of the fit, one game is typically off by about ±560 points and the 10-game form
-  rating by about ±260, so trust the form rating, not a single game. Details are in
+  moves: accuracy, centipawn loss and the rate of blunders and mistakes. One game says
+  little, so the estimate starts from a typical Lichess player and moves only as far as
+  your moves justify (a great game nudges it up instead of jumping to 2400+). On players
+  held out of the fit, one game is typically off by about ±230 points and the 10-game form
+  rating by about ±210. Below about 1200 the model can barely tell ratings apart, so
+  low-rated players read high. Details are in
   `docs/js/gamerating.js`.
 - **Chess.com too.** Add your Chess.com username (tap the username button) and switch the
   home screen between *Lichess* and *Chess.com*. Chess.com games come from Chess.com's free
