@@ -149,6 +149,14 @@ GitHub Pages, and Add to Home Screen gives it an app icon.
   chances you give away comes from tactics versus strategy, and the three structures,
   endgames or phases where you lose the most, each with what to study, puzzles to practise,
   and a link straight to your costliest moment there.
+- **The strategy behind each move.** Under every move the Move tab shows what it changed
+  on the board: which pieces got better or worse placed, which became loose, and how
+  active each army is. For good moves it also shows why the other candidates fail (Stockfish's
+  next-best lines and the reply that punishes them) and how the game goes on.
+- **What your pieces are worth right now.** The Strategy tab values every piece from where
+  it stands: the textbook value (pawn 1, knight 3, bishop 3, rook 5, queen 9) adjusted for
+  safe squares, outposts, open files, the 7th rank, passed, isolated or doubled pawns and bad
+  bishops. These are rough board-based numbers, not Stockfish's, and loose pieces are marked.
 - **Game rating and form rating.** Each review shows your rating and rating change, plus
   an engine *game rating*: the rating you played at in that game. The home screen shows
   your *form rating*: your last 10 reviews (at least 5) taken together. Both come from a

@@ -270,7 +270,7 @@ export function pieceReport(fen, me, best, firsts = []) {
 }
 
 export const PIECE_NAME = NAME;
-export { isOutpost };
+export { isOutpost, grid, attacks, mobility, pawnAttackSet, isPassed, isolated, fileState, phaseOf, pawnsOf };
 
 // The coach's principle for the worst piece
 export function worstPrinciple(w) {

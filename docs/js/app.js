@@ -12,6 +12,7 @@ import { gameRating, formRating, ratingText } from './gamerating.js';
 import { moveBadge, BADGES, BADGE_ORDER, missedBrilliant } from './coach.js';
 import { questions, answer, gameQuestions, gameAnswer, bridge, textHtml, chatContext, bestExplain, bestHtml, piecesCardHtml, strategyHtml } from './chat.js';
 import { pieceReport } from './pieces.js';
+import { pieceValues, moveValues, alternatives, continuation, pieceName } from './values.js';
 import { strategyReport } from './strategy.js';
 import { studyPlan } from './study.js';
 import { principleCheck, brokenInGame, CATS } from './principles.js';
@@ -534,7 +535,7 @@ async function coachHere(st) {
     let sr = null;
     try { sr = strategyReport(fen, st.meta.color[0]); } catch (err) { console.warn('strategy', err); }
     setPanels((vm ? moveHtml(vm, explainMove(vm), varMove.fromLine ? 'Engine line' : 'You tried', moveBadge(vm)) : moveCard) || none,
-      positionHtml(pos, here, fen, cloud), (strategyHtml(sr) + (pr ? piecesCardHtml(pr) : '')) || '<p class="small muted">No piece notes for this position.</p>');
+      positionHtml(pos, here, fen, cloud), (strategyHtml(sr) + (pr ? piecesCardHtml(pr) : '') + valuesCardHtml(fen, st.meta.color[0])) || '<p class="small muted">No piece notes for this position.</p>');
     const warn = pos.threats.some((t) => /threatens|in check/.test(t));
     $('.tabs [data-tab="pos"]').innerHTML = warn ? 'Position <span class="warn" aria-label="threat">⚠</span>' : 'Position';
     bindBest(vm || gameMove);
@@ -600,10 +601,69 @@ function moveHtml(m, e, who, bd) {
     ${bd && bd.why && !m.deliveredMate ? `<p><b>${esc(bd.why)}</b></p>` : ''}${mbHtml(m)}${facts.map((f) => `<p>${esc(f)}</p>`).join('')}
     ${best || (e.better ? `<p><b>Better:</b> ${esc(e.better)}</p>` : '')}
     ${pc}
+    ${strategicHtml(m, who)}
     ${p && !mainShown ? `<div class="principle"><div class="k">Principle</div><b>${esc(p.title)}</b><p>${esc(p.rule)}</p>
       <details><summary>Why it works · how to spot it</summary><p>${esc(p.why)}</p><ol>${p.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       <p><a href="https://lichess.org/training/${esc(p.theme)}">Practise: ${esc(THEME_NAME[p.theme] || p.theme)} puzzles</a></p></details></div>` : ''}
     ${e.clock ? `<p class="small">${esc(e.clock)}</p>` : ''}</div>`;
+}
+
+// Strategy behind a move: how the pieces' worth changes (board-based values), why the
+// other candidate moves fail and how the game goes on (both from stored Stockfish lines).
+const vtxt = (x) => `≈${x.value.toFixed(1)}`;
+const whyTxt = (x) => x.why.filter((w) => !/safe square|^attacked/.test(w)).slice(0, 2).join(', ');
+const sign = (x) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(x).toFixed(1);
+function strategicHtml(m, who) {
+  let mv = null; try { mv = moveValues(m); } catch (err) { console.warn('values', err); }
+  if (!mv) return '';
+  const mine = who === 'Their move' ? 'their' : 'your', theirs = who === 'Their move' ? 'your' : 'their';
+  const good = !m.cls, items = [];
+  const mvd = mv.moved;
+  if (mvd) {
+    const a = mvd.p, b = mvd.q, w = whyTxt(b);
+    const target = mv.theirs.find((x) => x.q.hanging && !x.p.hanging);
+    const verb = mvd.d >= 0.25 ? 'gets better' : mvd.d <= -0.25 ? (good && (target || mv.captured) ? 'gives up a better square for a concrete reason' : 'gets worse') : 'stays about the same';
+    const sq = (x, ww) => (x.mob !== null ? `${x.mob} safe squares${ww ? `, ${ww}` : ''}` : ww);
+    const pa = sq(a, whyTxt(a)), pb = sq(b, w);
+    items.push(`${cap(mine)} ${NAMEV[a.type]} ${verb}: ${a.square} ${vtxt(a)}${pa ? ` (${pa})` : ''} → ${b.square} ${vtxt(b)}${pb ? ` (${pb})` : ''}.${b.hanging ? ` Careful: there it is ${b.why[b.why.length - 1]}.` : ''}`);
+  }
+  if (mv.captured) items.push(`It takes ${theirs} ${pieceName(mv.captured.p)} (worth ${vtxt(mv.captured.p)} there).`);
+  for (const [list, owner] of [[mv.mine, mine], [mv.theirs, theirs]]) for (const x of list) {
+    const why = x.q.hanging && !x.p.hanging ? `now ${x.q.why[x.q.why.length - 1]}` : !x.q.hanging && x.p.hanging ? 'no longer loose' : `${x.p.mob ?? ''}${x.p.mob !== null ? ' → ' : ''}${x.q.mob ?? ''}${x.q.mob !== null ? ' safe squares' : ''}${whyTxt(x.q) ? `${x.q.mob !== null ? ', ' : ''}${whyTxt(x.q)}` : ''}`;
+    items.push(`${cap(owner)} ${pieceName(x.p)}: ${vtxt(x.p)} → ${vtxt(x.q)}${why ? ` (${why})` : ''}.`);
+  }
+  const a = mv.act, dm = r1(a.meAfter - a.meBefore), dt = r1(a.themAfter - a.themBefore);
+  const swing = r1(dm - dt);
+  const verdict = swing >= 0.3 ? `${cap(mine)} pieces gained activity compared with ${theirs}s (${sign(swing)}).` : swing <= -0.3 ? `${cap(theirs)} pieces gained activity compared with ${mine}s (${sign(-swing)}).` : 'The balance of piece activity hardly changes.';
+  const loose = (mvd && mvd.q.hanging) || mv.mine.some((x) => x.q.hanging && !x.p.hanging);
+  const caveat = m.cls && loose ? 'But activity never pays for a loose piece: check what can be taken first.' : '';
+  const alts = good && (m.isBest || m.drop < 2) ? alternatives(m) : [];
+  const cont = good ? continuation(m) : null;
+  if (!items.length && !alts.length && !cont) return '';
+  return `<div class="pcheck strat-move"><div class="k">${good ? 'The strategy' : 'What it changed on the board'} · ${esc(m.san)}</div>
+    ${items.length ? `<ul class="plist">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <p class="small"><b>Piece activity</b>, compared with the textbook count: ${mine} pieces ${sign(a.meBefore)} → ${sign(a.meAfter)}, ${theirs === 'their' ? 'theirs' : 'yours'} ${sign(a.themBefore)} → ${sign(a.themAfter)}. ${esc(verdict)}${caveat ? ` <b>${esc(caveat)}</b>` : ''}</p>
+    ${alts.length ? `<div class="small" style="margin-top:6px"><b>Why the other moves are worse</b> (Stockfish)</div><ul class="plist">${alts.map((x) => `<li>${esc(x.line)} → ${esc(x.win)}% for ${mine === 'your' ? 'you' : 'them'}</li>`).join('')}</ul>` : ''}
+    ${cont ? `<p class="small"><b>How it goes on</b> (Stockfish): ${esc(cont)}</p>` : ''}
+    <p class="small muted" style="margin:4px 0 0">Values are rough, from the board (safe squares, outposts, open files, passed pawns), not Stockfish: a rook is 5 on average, more when active.</p></div>`;
+}
+const NAMEV = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+const r1 = (x) => Math.round(x * 10) / 10;
+// Strategy tab: every piece's value right now.
+function valuesCardHtml(fen, me) {
+  let V; try { V = pieceValues(fen); } catch { return ''; }
+  const side = (c) => {
+    const ps = V.pieces.filter((x) => x.color === c).sort((x, y) => y.base - x.base || y.value - x.value);
+    const shown = ps.filter((x) => x.type !== 'p' || x.why.length), plain = ps.filter((x) => x.type === 'p' && !x.why.length);
+    return shown.map((x) => `<tr class="${x.hanging ? 'hang' : ''}"><td>${esc(pieceName(x))}</td><td class="n">${x.value.toFixed(1)}</td><td class="n muted">${sign(r1(x.value - x.base))}</td><td class="small">${esc(x.why.join(', '))}</td></tr>`).join('')
+      + (plain.length ? `<tr><td>${plain.length} other pawn${plain.length > 1 ? 's' : ''}</td><td class="n">1.0</td><td class="n muted">±0.0</td><td></td></tr>` : '');
+  };
+  const T = V.totals, o = me === 'w' ? 'b' : 'w';
+  return `<div class="pos values"><div class="k">What your pieces are worth right now</div>
+    <p style="margin:0 0 6px">Material: you ${T[me].material}, them ${T[o].material}. Counting where the pieces stand: you <b>${T[me].value.toFixed(1)}</b>, them <b>${T[o].value.toFixed(1)}</b>.</p>
+    <details><summary>Piece by piece</summary>
+    <table class="qtable vtable"><tr><th colspan="4">Yours</th></tr>${side(me)}<tr><th colspan="4">Theirs</th></tr>${side(o)}</table></details>
+    <p class="small muted" style="margin:6px 0 0">Textbook value (pawn 1, knight 3, bishop 3, rook 5, queen 9) adjusted for safe squares and the square the piece stands on. Rough and from the board, not Stockfish. Red rows are loose: attacked and undefended, or attacked by a cheaper piece.</p></div>`;
 }
 
 // Principles your move followed and broke, and what the best move does right.
